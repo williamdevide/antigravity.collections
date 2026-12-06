@@ -288,6 +288,7 @@ export default function App() {
 
   // Modal de Consulta de Detalhes da Edição (Modo Consulta com Visual Ampliado)
   const [viewingIssueDetail, setViewingIssueDetail] = useState(null); // { comic, issueNum }
+  const [fullscreenCover, setFullscreenCover] = useState(null); // { url, title, issueNum } | null
   const [isSearchingSingleCover, setIsSearchingSingleCover] = useState(false);
   const [showPasteCoverModal, setShowPasteCoverModal] = useState(false);
   const [pastedCoverUrl, setPastedCoverUrl] = useState('');
@@ -2516,10 +2517,20 @@ export default function App() {
 
   // Atalhos de teclado (Seta Esquerda / Seta Direita / Escape) no Modal de Detalhes
   useEffect(() => {
-    if (!viewingIssueDetail) return;
+    if (!viewingIssueDetail && !fullscreenCover) return;
 
     const handleKeyDown = (e) => {
       if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        if (fullscreenCover) {
+          setFullscreenCover(null);
+        } else {
+          setViewingIssueDetail(null);
+        }
+        return;
+      }
+      if (fullscreenCover || !viewingIssueDetail) return;
       if (e.key === 'ArrowLeft') {
         e.preventDefault();
         if (issueNavigationInfo.hasPrev && issueNavigationInfo.prevComic) {
@@ -2536,15 +2547,12 @@ export default function App() {
             issueNum: issueNavigationInfo.nextIssue
           });
         }
-      } else if (e.key === 'Escape') {
-        e.preventDefault();
-        setViewingIssueDetail(null);
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [viewingIssueDetail, issueNavigationInfo]);
+  }, [viewingIssueDetail, issueNavigationInfo, fullscreenCover]);
 
   // Cor de fundo dinâmica a partir das configurações do usuário
   const activeBgColor = useMemo(() => {
@@ -3686,7 +3694,30 @@ export default function App() {
               {/* CENÁRIO 1: Capa Fixada Oficialmente */}
               {viewingIssueDetail.comic.issueCovers?.[viewingIssueDetail.issueNum] ? (
                 <div className="space-y-3 w-full flex flex-col items-center">
-                  <div className="relative group max-w-[220px] rounded-xl overflow-hidden shadow-2xl border border-slate-700 bg-slate-900">
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    onClick={() =>
+                      setFullscreenCover({
+                        url: viewingIssueDetail.comic.issueCovers[viewingIssueDetail.issueNum],
+                        title: viewingIssueDetail.comic.name,
+                        issueNum: viewingIssueDetail.issueNum
+                      })
+                    }
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setFullscreenCover({
+                          url: viewingIssueDetail.comic.issueCovers[viewingIssueDetail.issueNum],
+                          title: viewingIssueDetail.comic.name,
+                          issueNum: viewingIssueDetail.issueNum
+                        });
+                      }
+                    }}
+                    className="relative group max-w-[220px] rounded-xl overflow-hidden shadow-2xl border border-slate-700 bg-slate-900 cursor-zoom-in focus:outline-none focus:ring-2 focus:ring-cyan-400"
+                    title="Clique para ampliar a capa em tela cheia"
+                    aria-label="Ampliar capa em tela cheia"
+                  >
                     <img 
                       src={viewingIssueDetail.comic.issueCovers[viewingIssueDetail.issueNum]} 
                       alt={`Capa da edição #${viewingIssueDetail.issueNum}`}
@@ -3743,11 +3774,34 @@ export default function App() {
                     </div>
                   )}
 
-                  <div className="relative group max-w-[220px] rounded-xl overflow-hidden shadow-2xl border-2 border-emerald-500/50 bg-slate-900">
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    onClick={() =>
+                      setFullscreenCover({
+                        url: viewingIssueDetail.comic.pendingCovers[viewingIssueDetail.issueNum].coverUrl,
+                        title: viewingIssueDetail.comic.name,
+                        issueNum: viewingIssueDetail.issueNum
+                      })
+                    }
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setFullscreenCover({
+                          url: viewingIssueDetail.comic.pendingCovers[viewingIssueDetail.issueNum].coverUrl,
+                          title: viewingIssueDetail.comic.name,
+                          issueNum: viewingIssueDetail.issueNum
+                        });
+                      }
+                    }}
+                    className="relative group max-w-[220px] rounded-xl overflow-hidden shadow-2xl border-2 border-emerald-500/50 bg-slate-900 cursor-zoom-in focus:outline-none focus:ring-2 focus:ring-cyan-400"
+                    title="Clique para ampliar a capa em tela cheia"
+                    aria-label="Ampliar capa em tela cheia"
+                  >
                     <img 
                       src={viewingIssueDetail.comic.pendingCovers[viewingIssueDetail.issueNum].coverUrl} 
                       alt="Capa pendente de aprovação"
-                      className="w-full h-auto max-h-[300px] object-cover"
+                      className="w-full h-auto max-h-[300px] object-cover transition duration-300 group-hover:scale-105"
                       loading="lazy"
                     />
                   </div>
@@ -4035,6 +4089,26 @@ export default function App() {
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* MODAL LIGHTBOX DE CAPA EM TELA CHEIA */}
+      {fullscreenCover && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Capa em tela cheia: ${fullscreenCover.title} #${format2(fullscreenCover.issueNum)}`}
+          onClick={() => setFullscreenCover(null)}
+          className="fixed inset-0 z-[80] bg-black/95 backdrop-blur-md flex flex-col items-center justify-center p-3 sm:p-6 cursor-zoom-out animate-fadeIn select-none"
+        >
+          <img
+            src={fullscreenCover.url}
+            alt={`Capa ampliada ${fullscreenCover.title} #${format2(fullscreenCover.issueNum)}`}
+            className="max-w-[96vw] max-h-[88vh] w-auto h-auto object-contain rounded-xl shadow-2xl border border-slate-700/70"
+          />
+          <p className="mt-3 text-xs sm:text-sm text-slate-300 font-semibold text-center px-3">
+            {fullscreenCover.title} • #{format2(fullscreenCover.issueNum)} • <span className="text-amber-400">Clique para voltar</span>
+          </p>
         </div>
       )}
 

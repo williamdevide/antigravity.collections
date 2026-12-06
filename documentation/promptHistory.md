@@ -499,6 +499,12 @@ Pergunta: Para o novo logotipo da HQs Collections (que aparecerá no cabeçalho,
 Resposta do Usuário: (Recommended) Emblema Quadrinhos Neo-Pop / Heroico (SVG Vetorial Nítido + Favicon): Escudo/gibi aberto estilizado com raio dinâmico, páginas em leque e monograma "HQ" em gradiente Dourado/Âmbar, Vermelho Marvel e Azul Ciano Neon — escala perfeitamente do favicon ao Splash Screen sem pesar no carregamento
 ```
 
+### Prompt 32
+```text
+na tela de detalhes da edição se clicar na capa do gibi abre a capa em tela cheia e volta ao normal com novo clique
+```
+
+
 
 ## Sessão: 06/11/2026
 

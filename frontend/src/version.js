@@ -1,6 +1,9 @@
 /**
  * Versão e Nome do Sistema
  * Gerenciado automaticamente pelo Agente Orquestrador sob o padrão SemVer (MAJOR.MINOR.PATCH)
+ * v1.16.1: Visualização de capa em tela cheia (lightbox) na tela de detalhes da edição:
+ *          ao clicar na capa do gibi (fixada ou pendente de aprovação), amplia a imagem em tela
+ *          cheia com fundo escuro e retorna à tela de detalhes com um novo clique (ou tecla Esc).
  * v1.16.0: Blindagem total de capas coladas/fixadas (lockedIssuesRef + manualCovers + comicsRef evitando
  *          sobrescrita por snapshots em segundo plano + controle Pausar/Retomar do robô), novo motor
  *          paralelo ultra-rápido de busca de capas (Panini Brasil + Web Retrato + Fandom Top 2 + Google
@@ -113,4 +116,4 @@
  *         fallback progressivo para edições mais antigas ao rejeitar uma capa.
  */
 export const APP_NAME = 'HQ Collections';
-export const APP_VERSION = '1.16.0';
+export const APP_VERSION = '1.16.1';
