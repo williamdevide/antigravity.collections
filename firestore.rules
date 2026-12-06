@@ -65,9 +65,10 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'name', 'type', 'publisher', 'startFrom', 'showHiddenChunks',
           'ownedNumbers', 'issueStates', 'issueCovers', 'pendingCovers',
-          'rejectedCovers', 'searchedIssues', 'issueTitles', 'position',
+          'rejectedCovers', 'searchedIssues', 'issueTitles', 'manualCovers', 'position',
           'isCompleted', 'completedUntil', 'highestOpenedChunk', 'expandedChunks',
           'startYear', 'brazilPublisher', 'mainHero', 'preferredSeries',
+          'synopsis', 'description', 'isbn',
           'createdAt', 'updatedAt', 'userId', 'uid', 'ownerId'
         ])
         && (!('name' in data) || (data.name is string && data.name.size() > 0 && data.name.size() <= 200))
@@ -82,6 +83,7 @@ service cloud.firestore {
         && (!('rejectedCovers' in data) || (data.rejectedCovers is map && data.rejectedCovers.size() <= 5000))
         && (!('searchedIssues' in data) || (data.searchedIssues is map && data.searchedIssues.size() <= 5000))
         && (!('issueTitles' in data) || (data.issueTitles is map && data.issueTitles.size() <= 5000))
+        && (!('manualCovers' in data) || (data.manualCovers is map && data.manualCovers.size() <= 5000))
         && (!('position' in data) || (data.position is int || data.position is float))
         && (!('isCompleted' in data) || data.isCompleted is bool)
         && (!('completedUntil' in data) || data.completedUntil == null || data.completedUntil is int || data.completedUntil is float || data.completedUntil is string)
@@ -91,6 +93,9 @@ service cloud.firestore {
         && (!('brazilPublisher' in data) || (data.brazilPublisher is string && data.brazilPublisher.size() <= 100))
         && (!('mainHero' in data) || (data.mainHero is string && data.mainHero.size() <= 100))
         && (!('preferredSeries' in data) || (data.preferredSeries == null || data.preferredSeries is map))
+        && (!('synopsis' in data) || (data.synopsis is string && data.synopsis.size() <= 5000))
+        && (!('description' in data) || (data.description is string && data.description.size() <= 5000))
+        && (!('isbn' in data) || (data.isbn is string && data.isbn.size() <= 30))
         && (!('createdAt' in data) || (data.createdAt is timestamp || (data.createdAt is string && data.createdAt.size() <= 50)))
         && (!('updatedAt' in data) || (data.updatedAt is timestamp || (data.updatedAt is string && data.updatedAt.size() <= 50)))
         && (!('id' in data) || (data.id is string && data.id.size() <= 128))

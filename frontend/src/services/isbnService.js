@@ -236,66 +236,49 @@ export async function searchComicByISBN(rawIsbn) {
 }
 
 /**
- * Busca sinopse e resumo introdutório na Wikipédia PT-BR (REST Summary primeiro, Action API como fallback)
+ * Busca sinopse e resumo introdutório estrito na Wikipédia PT-BR (fallback offline apenas)
  */
 async function fetchWikipediaSummaryPT(cleanTitle) {
-  // 1. Tentar REST API Summary (leve e com menor chance de rate limit 429)
-  const slugVariants = [
-    cleanTitle,
-    `${cleanTitle} (quadrinhos)`,
-    `${cleanTitle} (banda desenhada)`
+  const norm = (s = '') => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+  const stopWords = new Set(['the', 'hq', 'revista', 'livro', 'de', 'da', 'do', 'a', 'o', 'e', 'em']);
+  const sigWords = norm(cleanTitle).split(/[^a-z0-9]+/).filter(w => w.length >= 3 && !stopWords.has(w));
+
+  const variants = [
+    { slug: `${cleanTitle} (quadrinhos)`, strict: false },
+    { slug: `${cleanTitle} (banda desenhada)`, strict: false },
+    { slug: cleanTitle, strict: true }
   ];
 
-  for (const slug of slugVariants) {
+  for (const v of variants) {
     try {
       const controller = new AbortController();
       const tid = setTimeout(() => controller.abort(), 2500);
-      const restUrl = `https://pt.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(slug.replace(/\s+/g, '_'))}`;
+      const restUrl = `https://pt.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(v.slug.replace(/\s+/g, '_'))}`;
       const res = await fetch(restUrl, { signal: controller.signal });
       clearTimeout(tid);
-      if (res.ok) {
-        const data = await res.json();
-        const extract = (data?.extract || '').trim();
-        const type = (data?.type || '').toLowerCase();
-        if (type !== 'disambiguation' && extract.length > 30) {
-          return extract.slice(0, 750);
-        }
+      if (!res.ok) continue;
+      const data = await res.json();
+      if ((data?.type || '').toLowerCase() === 'disambiguation') continue;
+      const pageTitle = norm(data?.title || '');
+      const extract = (data?.extract || '').trim();
+      if (extract.length < 35) continue;
+
+      if (v.strict && sigWords.length > 0 && !sigWords.some(w => pageTitle.includes(w))) {
+        continue;
       }
+      if (v.strict && !/(quadrinhos|banda desenhada|hq|revista|marvel|dc comics|graphic novel|editora)/i.test(extract)) {
+        continue;
+      }
+      return extract.slice(0, 750);
     } catch {}
   }
-
-  // 2. Fallback Action API Search + Extracts
-  try {
-    const controller = new AbortController();
-    const tid = setTimeout(() => controller.abort(), 3000);
-    const searchUrl = `https://pt.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(cleanTitle + ' quadrinhos')}&format=json&origin=*`;
-    const searchRes = await fetch(searchUrl, { signal: controller.signal });
-    clearTimeout(tid);
-    if (!searchRes.ok) return '';
-
-    const searchData = await searchRes.json();
-    const pageTitle = searchData?.query?.search?.[0]?.title;
-    if (!pageTitle) return '';
-
-    const c3 = new AbortController();
-    const t3 = setTimeout(() => c3.abort(), 3000);
-    const extractUrl = `https://pt.wikipedia.org/w/api.php?action=query&prop=extracts&exintro=1&explaintext=1&titles=${encodeURIComponent(pageTitle)}&format=json&origin=*`;
-    const exRes = await fetch(extractUrl, { signal: c3.signal });
-    clearTimeout(t3);
-    if (!exRes.ok) return '';
-
-    const exData = await exRes.json();
-    const pageObj = Object.values(exData?.query?.pages || {})[0];
-    const extract = (pageObj?.extract || '').trim();
-    return extract.length > 30 ? extract.slice(0, 750) : '';
-  } catch {
-    return '';
-  }
+  return '';
 }
 
 /**
- * Busca online informações complementares de uma HQ (Ano, Editora, Herói e Sinopse) a partir do título.
- * Preenche ESTRITAMENTE apenas os campos que ainda estejam vazios em existingData.
+ * Busca online informações complementares de uma HQ (Sinopse, Ano, Editora BR, Herói) a partir do título.
+ * Prioriza o endpoint serverless /api/enrich-comic (Guia dos Quadrinhos + Web PT-BR + Wikipédia + BrasilAPI)
+ * e preenche ESTRITAMENTE apenas os campos que ainda estejam vazios em existingData.
  */
 export async function fetchComicMetadataOnline(title = '', existingData = {}) {
   const cleanTitle = String(title).trim();
@@ -309,7 +292,8 @@ export async function fetchComicMetadataOnline(title = '', existingData = {}) {
     mainHero: (existingData.mainHero || '').trim(),
     synopsis: initialSynopsis,
     coverUrl: existingData.coverUrl || null,
-    filledFields: []
+    filledFields: [],
+    sources: {}
   };
 
   // Se já tiver todos os campos principais preenchidos, não precisa buscar
@@ -317,136 +301,76 @@ export async function fetchComicMetadataOnline(title = '', existingData = {}) {
     return enriched;
   }
 
-  // Consultas paralelas (Google Books + Wikipédia PT-BR + Open Library) para resposta rápida
-  const googleBooksTask = (async () => {
-    try {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 3500);
-      const query = `${cleanTitle} quadrinhos OR comic`;
-      let res = await fetch(`https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(query)}&maxResults=5`, {
-        signal: controller.signal
-      });
-      clearTimeout(timeout);
+  // 1. Tentar endpoint brasileiro /api/enrich-comic
+  try {
+    const controller = new AbortController();
+    const tid = setTimeout(() => controller.abort(), 6500);
+    const url = `/api/enrich-comic?title=${encodeURIComponent(cleanTitle)}&publisher=${encodeURIComponent(enriched.publisher)}&isbn=${encodeURIComponent(existingData.isbn || '')}&startYear=${encodeURIComponent(enriched.startYear)}&brazilPub=${encodeURIComponent(enriched.brazilPublisher)}&mainHero=${encodeURIComponent(enriched.mainHero)}&synopsis=${encodeURIComponent(enriched.synopsis)}`;
+    const resp = await fetch(url, { signal: controller.signal });
+    clearTimeout(tid);
 
-      let data = res.ok ? await res.json() : null;
-      if (!data || !data.totalItems) {
-        const c2 = new AbortController();
-        const t2 = setTimeout(() => c2.abort(), 3000);
-        const r2 = await fetch(`https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(cleanTitle)}&maxResults=5`, {
-          signal: c2.signal
-        });
-        clearTimeout(t2);
-        if (r2.ok) data = await r2.json();
-      }
-      return Array.isArray(data?.items) ? data.items : [];
-    } catch {
-      return [];
-    }
-  })();
-
-  const openLibraryTask = (async () => {
-    try {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 3500);
-      const olRes = await fetch(`https://openlibrary.org/search.json?q=${encodeURIComponent(cleanTitle)}&limit=5`, {
-        signal: controller.signal
-      });
-      clearTimeout(timeout);
-      if (!olRes.ok) return [];
-      const olData = await olRes.json();
-      return Array.isArray(olData?.docs) ? olData.docs : [];
-    } catch {
-      return [];
-    }
-  })();
-
-  const wikiTask = !enriched.synopsis ? fetchWikipediaSummaryPT(cleanTitle) : Promise.resolve('');
-
-  const [gbRes, olRes, wikiRes] = await Promise.allSettled([googleBooksTask, openLibraryTask, wikiTask]);
-  const gbItems = gbRes.status === 'fulfilled' ? gbRes.value : [];
-  const olDocs = olRes.status === 'fulfilled' ? olRes.value : [];
-  const wikiSynopsis = wikiRes.status === 'fulfilled' ? wikiRes.value : '';
-
-  // 1. Aplicar achados do Google Books apenas onde está vazio
-  for (const item of gbItems) {
-    const info = item.volumeInfo || {};
-    const itemTitle = info.title || '';
-    const itemDesc = info.description || '';
-    const fullText = `${itemTitle} ${info.subtitle || ''} ${itemDesc} ${(info.authors || []).join(' ')} ${info.publisher || ''}`;
-
-    if (!enriched.synopsis && itemDesc && itemDesc.length > 20) {
-      enriched.synopsis = itemDesc.replace(/<[^>]*>/g, '').trim();
-      enriched.filledFields.push('synopsis');
-    }
-    if (!enriched.startYear && info.publishedDate) {
-      const y = info.publishedDate.substring(0, 4);
-      if (/^\d{4}$/.test(y)) {
-        enriched.startYear = y;
-        enriched.filledFields.push('startYear');
+    if (resp.ok) {
+      const data = await resp.json();
+      if (data && data.fields) {
+        const f = data.fields;
+        const s = data.sources || {};
+        if (!enriched.synopsis && f.synopsis) {
+          enriched.synopsis = f.synopsis;
+          enriched.filledFields.push('synopsis');
+          enriched.sources.synopsis = s.synopsis || 'Web PT-BR';
+        }
+        if (!enriched.startYear && f.startYear) {
+          enriched.startYear = f.startYear;
+          enriched.filledFields.push('startYear');
+          enriched.sources.startYear = s.startYear || 'Web PT-BR';
+        }
+        if (!enriched.brazilPublisher && f.brazilPublisher) {
+          enriched.brazilPublisher = f.brazilPublisher;
+          enriched.filledFields.push('brazilPublisher');
+          enriched.sources.brazilPublisher = s.brazilPublisher || 'Web PT-BR';
+        }
+        if (!enriched.mainHero && f.mainHero) {
+          enriched.mainHero = f.mainHero;
+          enriched.filledFields.push('mainHero');
+          enriched.sources.mainHero = s.mainHero || 'Web PT-BR';
+        }
+        if ((!enriched.publisher || enriched.publisher === 'Outras') && f.publisher) {
+          enriched.publisher = f.publisher;
+          enriched.filledFields.push('publisher');
+          enriched.sources.publisher = s.publisher || 'Catálogo HQ';
+        }
+        enriched.filledFields = Array.from(new Set(enriched.filledFields));
+        return enriched;
       }
     }
-    if (!enriched.brazilPublisher && info.publisher) {
-      enriched.brazilPublisher = info.publisher.trim();
-      enriched.filledFields.push('brazilPublisher');
-    }
-    if (!enriched.mainHero) {
-      const hero = inferMainHero(fullText);
-      if (hero) {
-        enriched.mainHero = hero;
-        enriched.filledFields.push('mainHero');
-      }
-    }
-    if (!enriched.publisher || enriched.publisher === 'Outras') {
-      const pub = inferPublisher(fullText);
-      if (pub && pub !== 'Outras') {
-        enriched.publisher = pub;
-        enriched.filledFields.push('publisher');
-      }
-    }
-    if (!enriched.coverUrl && (info.imageLinks?.thumbnail || info.imageLinks?.smallThumbnail)) {
-      const gCover = info.imageLinks.thumbnail || info.imageLinks.smallThumbnail;
-      enriched.coverUrl = gCover.replace('http://', 'https://');
-    }
+  } catch {
+    // Segue para fallback local no cliente
   }
 
-  // 2. Complementar com Open Library onde ainda estiver vazio
-  if (olDocs.length > 0) {
-    const doc = olDocs[0];
-    if (!enriched.startYear && doc.first_publish_year) {
-      enriched.startYear = String(doc.first_publish_year);
-      enriched.filledFields.push('startYear');
-    }
-    if (!enriched.brazilPublisher && doc.publisher && doc.publisher.length > 0) {
-      enriched.brazilPublisher = doc.publisher[0];
-      enriched.filledFields.push('brazilPublisher');
-    }
-    if (!enriched.mainHero) {
-      const textToInfer = `${doc.title || ''} ${(doc.subject || []).join(' ')} ${(doc.author_name || []).join(' ')}`;
-      const hero = inferMainHero(textToInfer);
-      if (hero) {
-        enriched.mainHero = hero;
-        enriched.filledFields.push('mainHero');
-      }
-    }
-  }
-
-  // 3. Se ainda faltar sinopse, usar resumo da Wikipédia PT-BR
+  // 2. Fallback estrito no cliente caso o endpoint serverless não esteja disponível
+  const wikiSynopsis = !enriched.synopsis ? await fetchWikipediaSummaryPT(cleanTitle) : '';
   if (!enriched.synopsis && wikiSynopsis) {
     enriched.synopsis = wikiSynopsis;
     enriched.filledFields.push('synopsis');
+    enriched.sources.synopsis = 'Wikipédia PT-BR';
   }
 
-  // 4. Último fallback para Herói usando apenas o título
   if (!enriched.mainHero) {
-    const heroFromTitle = inferMainHero(cleanTitle);
+    const heroFromTitle = inferMainHero(`${cleanTitle} ${wikiSynopsis}`);
     if (heroFromTitle) {
       enriched.mainHero = heroFromTitle;
       enriched.filledFields.push('mainHero');
+      enriched.sources.mainHero = 'Análise Local';
     }
   }
 
-  if (!enriched.publisher) {
-    enriched.publisher = inferPublisher(cleanTitle);
+  if (!enriched.publisher || enriched.publisher === 'Outras') {
+    const pub = inferPublisher(`${cleanTitle} ${wikiSynopsis}`);
+    if (pub && pub !== 'Outras') {
+      enriched.publisher = pub;
+      enriched.filledFields.push('publisher');
+      enriched.sources.publisher = 'Análise Local';
+    }
   }
 
   enriched.filledFields = Array.from(new Set(enriched.filledFields));

@@ -504,6 +504,25 @@ Resposta do Usuário: (Recommended) Emblema Quadrinhos Neo-Pop / Heroico (SVG Ve
 na tela de detalhes da edição se clicar na capa do gibi abre a capa em tela cheia e volta ao normal com novo clique
 ```
 
+### Prompt 33
+```text
+/agente-orquestrador /grill-me /goal o problema de sugestão de capa em edições que já fixei capa persiste.
+alem disso a tela de completar faltantes diz que buscou os dados, mas não exibe nada correto, nem confirmação que encontrou
+```
+
+### Resposta Grill-Me / Interação 50
+```text
+Pergunta: Encontrei a causa raiz exata dos dois problemas: o arquivo firestore.rules no Firebase possui uma lista restrita (hasOnly) que estava REJEITANDO com PERMISSION_DENIED qualquer gravação contendo os novos campos (manualCovers, synopsis, isbn)... Como prefere prosseguir com as regras do Firestore?
+Resposta do Usuário: (Recommended) Atualizar e fazer deploy automático das firestore.rules agora + Blindar gravação com alerta visual em caso de erro + Limpar sugestões antigas de qualquer edição que já tenha capa fixada
+```
+
+### Resposta Grill-Me / Interação 51
+```text
+Pergunta: Para a tela "Completar Dados Faltantes" (onde antes o Google Books retornava erro 429, a Wikipédia puxava páginas genéricas de personagens e o sistema gravava sem mostrar o que achou), como você prefere o novo fluxo?
+Resposta do Usuário: (Recommended) Busca Real em Fontes Brasileiras (/api/enrich-comic com Guia dos Quadrinhos + Web PT-BR + Wikipédia) + Tela de Revisão e Confirmação: ao clicar em "Buscar Faltantes", exibe exatamente cada dado encontrado (Sinopse, Ano, Editora BR, Herói) em campos editáveis com checkboxes e botão "Confirmar e Salvar" (ou "Descartar"), sem salvar nada às cegas
+```
+
+
 
 
 ## Sessão: 06/11/2026

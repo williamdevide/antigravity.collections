@@ -6,6 +6,7 @@
 import { searchFandomClient, scoreCandidate, matchIssueNumber, resolveEnglishTitle } from '../frontend/src/services/scraper.js';
 import { searchPaniniBrasil, searchBingImagesCovers } from '../api/scrape-cover.js';
 import scrapeHandler from '../api/scrape-cover.js';
+import { enrichComicMetadata } from '../api/enrich-comic.js';
 import { parseVoiceComicCommand } from '../frontend/src/services/voiceParser.js';
 import { inferPublisher, fetchComicMetadataOnline } from '../frontend/src/services/isbnService.js';
 
@@ -132,26 +133,60 @@ async function runTests() {
     failed++;
   }
 
-  // Teste 6: Preenchimento de Apenas Campos Faltantes (Preservação Estrita de Dados Existentes)
-  console.log('--- Teste 6: Completar Somente Campos Vazios em fetchComicMetadataOnline ---');
+  // Teste 6: Motor Brasileiro /api/enrich-comic (Guia dos Quadrinhos + Web PT-BR + Wikipédia Estrita)
+  console.log('--- Teste 6: Metadados Brasileiros Reais via enrichComicMetadata ---');
   try {
-    const existing = {
-      startYear: '1999',
-      brazilPublisher: 'Minha Editora Fixada',
-      mainHero: '',
-      synopsis: ''
-    };
-    const enriched = await fetchComicMetadataOnline('Watchmen', existing);
-    console.log('Campos preservados -> Ano:', enriched?.startYear, '| EditoraBR:', enriched?.brazilPublisher, '| Sinopse preenchida?:', Boolean(enriched?.synopsis));
-    if (enriched?.startYear === '1999' && enriched?.brazilPublisher === 'Minha Editora Fixada' && Boolean(enriched?.synopsis)) {
-      console.log('✅ Teste 6 PASSOU: Campos já preenchidos intactos e sinopse faltante recuperada.\n');
+    const cases = [
+      { title: 'A Brigada dos Encapotados', forbiddenWord: 'doutor oculto', mustHavePub: true },
+      { title: 'Star Wars A Princesinha de Vader', forbiddenWord: 'oculto', mustHavePub: false },
+      { title: 'Demolidor', forbiddenWord: 'oculto', mustHavePub: true }
+    ];
+    let ok = true;
+    for (const c of cases) {
+      const t0 = Date.now();
+      const res = await enrichComicMetadata({ title: c.title, startYear: '', brazilPub: '', mainHero: '', synopsis: '' });
+      const syn = (res?.fields?.synopsis || '').toLowerCase();
+      console.log(`  [${c.title}] ${Date.now()-t0}ms | EditoraBR: ${res?.fields?.brazilPublisher || '-'} (${res?.sources?.brazilPublisher || '-'}) | Ano: ${res?.fields?.startYear || '-'} | Fonte Sinopse: ${res?.sources?.synopsis || '-'}`);
+      console.log(`    Sinopse: ${res?.fields?.synopsis ? res.fields.synopsis.slice(0, 140) : '(VAZIA)'}`);
+      if (!syn || syn.includes(c.forbiddenWord)) {
+        ok = false;
+      }
+      if (c.mustHavePub && !res?.fields?.brazilPublisher) {
+        ok = false;
+      }
+    }
+    if (ok) {
+      console.log('✅ Teste 6 PASSOU: Metadados e sinopses reais em português localizados sem falsos positivos.\n');
       passed++;
     } else {
-      console.error('❌ Teste 6 FALHOU:', enriched);
+      console.error('❌ Teste 6 FALHOU: Sinopse ou editora faltando/incorreta.');
       failed++;
     }
   } catch (err) {
     console.error('❌ Teste 6 ERRO:', err.message);
+    failed++;
+  }
+
+  // Teste 7: Preservação Estrita de Campos Já Preenchidos em enrichComicMetadata
+  console.log('--- Teste 7: Não Sobrescrever Campos Já Preenchidos ---');
+  try {
+    const res = await enrichComicMetadata({
+      title: 'Demolidor',
+      startYear: '1999',
+      brazilPub: 'Minha Editora Fixada',
+      mainHero: 'Demolidor',
+      synopsis: ''
+    });
+    console.log('Campos retornados para preencher:', Object.keys(res?.fields || {}));
+    if (!res?.fields?.startYear && !res?.fields?.brazilPublisher && !res?.fields?.mainHero && Boolean(res?.fields?.synopsis)) {
+      console.log('✅ Teste 7 PASSOU: Apenas o campo vazio (sinopse) foi retornado.\n');
+      passed++;
+    } else {
+      console.error('❌ Teste 7 FALHOU:', res?.fields);
+      failed++;
+    }
+  } catch (err) {
+    console.error('❌ Teste 7 ERRO:', err.message);
     failed++;
   }
 

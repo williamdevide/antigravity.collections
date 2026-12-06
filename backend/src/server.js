@@ -6,6 +6,7 @@ import { fileURLToPath } from 'url';
 import fs from 'fs';
 import https from 'https';
 import scrapeCoverHandler from '../../api/scrape-cover.js';
+import enrichComicHandler from '../../api/enrich-comic.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -824,6 +825,10 @@ function searchOpenLibrary(title, issueNum, rejectedUrls = [], returnAll = false
  */
 app.get('/api/scrape-cover', async (req, res) => {
   return scrapeCoverHandler(req, res);
+});
+
+app.get('/api/enrich-comic', async (req, res) => {
+  return enrichComicHandler(req, res);
 });
 
 app.listen(PORT, () => {

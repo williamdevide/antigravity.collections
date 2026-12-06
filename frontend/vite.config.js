@@ -6,9 +6,12 @@ function apiDevPlugin() {
     name: 'api-dev-server',
     configureServer(server) {
       server.middlewares.use(async (req, res, next) => {
-        if (req.url && req.url.startsWith('/api/scrape-cover')) {
+        if (req.url && (req.url.startsWith('/api/scrape-cover') || req.url.startsWith('/api/enrich-comic'))) {
           try {
-            const handlerModule = await import('../api/scrape-cover.js');
+            const modulePath = req.url.startsWith('/api/enrich-comic')
+              ? '../api/enrich-comic.js'
+              : '../api/scrape-cover.js';
+            const handlerModule = await import(modulePath);
             const urlObj = new URL(req.url, 'http://localhost');
             const query = Object.fromEntries(urlObj.searchParams.entries());
             const mockReq = { method: req.method, query };

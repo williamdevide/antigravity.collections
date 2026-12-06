@@ -1,6 +1,14 @@
 /**
  * Versão e Nome do Sistema
  * Gerenciado automaticamente pelo Agente Orquestrador sob o padrão SemVer (MAJOR.MINOR.PATCH)
+ * v1.17.0: Correção definitiva e deploy das regras de segurança Firestore (firestore.rules) liberando
+ *          os campos 'synopsis', 'description', 'isbn' e 'manualCovers' que estavam sendo bloqueados
+ *          pela whitelist hasOnly (eliminando reversão de capas coladas/fixadas e falha ao salvar sinopse);
+ *          cache autoritativo em memória no firebase.js com sanitizeComicCovers (removendo automaticamente
+ *          qualquer sugestão pendente de edições já fixadas) e notificação explícita de erros de nuvem;
+ *          novo endpoint brasileiro /api/enrich-comic (Universo HQ WordPress REST + Wikipédia PT-BR estrita
+ *          + Bing Guia dos Quadrinhos + BrasilAPI ISBN); e reformulação do "Completar Dados Faltantes"
+ *          para fluxo transparente de 2 passos (Buscar ➔ Revisar/Editar com Fonte ➔ Confirmar e Salvar).
  * v1.16.1: Visualização de capa em tela cheia (lightbox) na tela de detalhes da edição:
  *          ao clicar na capa do gibi (fixada ou pendente de aprovação), amplia a imagem em tela
  *          cheia com fundo escuro e retorna à tela de detalhes com um novo clique (ou tecla Esc).
@@ -116,4 +124,4 @@
  *         fallback progressivo para edições mais antigas ao rejeitar uma capa.
  */
 export const APP_NAME = 'HQ Collections';
-export const APP_VERSION = '1.16.1';
+export const APP_VERSION = '1.17.0';

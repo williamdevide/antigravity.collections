@@ -191,12 +191,63 @@ function getUserStorageKey(userId) {
 }
 
 /**
- * Carrega coleções do armazenamento local (estritamente isoladas por usuário)
+ * Cache autoritativo em memória por usuário (evita leitura obsoleta se o localStorage atingir a cota de 5MB)
+ */
+const memoryComicsByUser = new Map();
+
+/**
+ * Notifica a interface sobre erros reais de sincronização com o Firestore para nunca falhar silenciosamente
+ */
+function notifySyncError(message, code = 'unknown') {
+  try {
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+      window.dispatchEvent(new CustomEvent('hq-sync-error', { detail: { message, code } }));
+    }
+  } catch {}
+}
+
+/**
+ * Remove sugestões pendentes (pendingCovers) de edições que já possuem capa oficial fixada (issueCovers)
+ */
+export function sanitizeComicCovers(comic) {
+  if (!comic || typeof comic !== 'object') return comic;
+  const issueCovers = comic.issueCovers || {};
+  const pendingCovers = { ...(comic.pendingCovers || {}) };
+  let removedAny = false;
+
+  Object.keys(issueCovers).forEach((k) => {
+    if (issueCovers[k] && pendingCovers[k]) {
+      delete pendingCovers[k];
+      removedAny = true;
+    }
+  });
+
+  if (!removedAny && comic.pendingCovers !== undefined) {
+    return comic;
+  }
+
+  return {
+    ...comic,
+    pendingCovers
+  };
+}
+
+/**
+ * Carrega coleções da memória autoritativa ou do armazenamento local (estritamente isoladas por usuário)
  */
 export function loadFromLocalStorage(userId = null) {
+  const effectiveId = userId || auth?.currentUser?.uid || 'guest';
+  if (memoryComicsByUser.has(effectiveId)) {
+    return memoryComicsByUser.get(effectiveId);
+  }
   try {
-    const raw = localStorage.getItem(getUserStorageKey(userId));
-    if (raw) return JSON.parse(raw);
+    const raw = localStorage.getItem(getUserStorageKey(effectiveId));
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      const sanitized = Array.isArray(parsed) ? parsed.map(sanitizeComicCovers) : [];
+      memoryComicsByUser.set(effectiveId, sanitized);
+      return sanitized;
+    }
     return [];
   } catch (e) {
     console.error('Erro ao ler do LocalStorage:', e);
@@ -205,13 +256,30 @@ export function loadFromLocalStorage(userId = null) {
 }
 
 /**
- * Salva coleções no armazenamento local
+ * Salva coleções em memória e no armazenamento local (com fallback leve se exceder cota de 5MB do navegador)
  */
 export function saveToLocalStorage(data, userId = null) {
+  const effectiveId = userId || auth?.currentUser?.uid || 'guest';
+  const safeList = Array.isArray(data) ? data.map(sanitizeComicCovers) : [];
+  memoryComicsByUser.set(effectiveId, safeList);
+
+  const key = getUserStorageKey(effectiveId);
   try {
-    localStorage.setItem(getUserStorageKey(userId), JSON.stringify(data || []));
+    localStorage.setItem(key, JSON.stringify(safeList));
   } catch (e) {
-    console.error('Erro ao salvar no LocalStorage:', e);
+    console.warn('⚠️ Cota de LocalStorage excedida, salvando espelho leve:', e?.message);
+    try {
+      const lightweight = safeList.map(c => {
+        const lightCovers = {};
+        Object.entries(c.issueCovers || {}).forEach(([k, v]) => {
+          lightCovers[k] = (typeof v === 'string' && v.startsWith('data:image') && v.length > 20000) ? '' : v;
+        });
+        return { ...c, issueCovers: lightCovers };
+      });
+      localStorage.setItem(key, JSON.stringify(lightweight));
+    } catch (e2) {
+      console.error('Erro ao salvar espelho leve no LocalStorage:', e2);
+    }
   }
 }
 
@@ -235,10 +303,10 @@ export function subscribeComics(userId, onUpdate, onStatusChange) {
     const unsubscribe = onSnapshot(colRef, (snapshot) => {
       const remoteComics = [];
       snapshot.forEach(docSnap => {
-        remoteComics.push({ id: docSnap.id, ...docSnap.data() });
+        remoteComics.push(sanitizeComicCovers({ id: docSnap.id, ...docSnap.data() }));
       });
 
-      // Sincroniza o cache local EXCLUSIVO deste userId
+      // Sincroniza o cache em memória e LocalStorage EXCLUSIVO deste userId
       saveToLocalStorage(remoteComics, effectiveUser);
       onUpdate(remoteComics);
       onStatusChange?.({ status: 'connected', message: 'Nuvem Conectada (Firestore Sincronizado)' });
@@ -314,14 +382,14 @@ export async function saveComic(arg1, arg2) {
     return loadFromLocalStorage(userId);
   }
 
-  const normalizedComic = {
+  const normalizedComic = sanitizeComicCovers({
     ...comic,
     synopsis: comic.synopsis || comic.description || '',
     isbn: comic.isbn || '',
     manualCovers: comic.manualCovers || {}
-  };
+  });
 
-  // 1. Salva no LocalStorage imediatamente
+  // 1. Salva em memória autoritativa e LocalStorage imediatamente
   const current = loadFromLocalStorage(userId);
   const index = current.findIndex(c => c.id === normalizedComic.id);
   let updated;
@@ -335,11 +403,33 @@ export async function saveComic(arg1, arg2) {
 
   // 2. Sincroniza com a subcoleção do usuário no Firestore com payload completo para refletir deleções de chaves em mapas
   if (db && isFirebaseInitialized && userId && userId !== 'guest') {
+    const docRef = doc(db, 'users', userId, 'comics', normalizedComic.id);
+    const fullPayload = buildComicPayload(normalizedComic);
     try {
-      const docRef = doc(db, 'users', userId, 'comics', normalizedComic.id);
-      await setDoc(docRef, buildComicPayload(normalizedComic));
+      await setDoc(docRef, fullPayload);
     } catch (e) {
-      console.warn('⚠️ Falha ao sincronizar com o Firestore:', e.message);
+      const code = e?.code || 'unknown';
+      console.warn('⚠️ Falha ao sincronizar com o Firestore:', code, e.message);
+
+      if (code === 'permission-denied') {
+        // Fallback legado caso as regras da nuvem ainda restrinjam campos extras: garante que issueCovers não seja perdido
+        const legacyPayload = { ...fullPayload };
+        delete legacyPayload.synopsis;
+        delete legacyPayload.description;
+        delete legacyPayload.isbn;
+        delete legacyPayload.manualCovers;
+        try {
+          await setDoc(docRef, legacyPayload);
+          notifySyncError('Permissão negada para gravar campos novos (sinopse/ISBN). As capas básicas foram salvas, mas atualize as regras do Firestore.', code);
+          return updated;
+        } catch (e2) {
+          notifySyncError(`Permissão negada no Firestore ao salvar "${normalizedComic.name}".`, e2?.code || code);
+        }
+      } else if (code === 'invalid-argument' || code === 'resource-exhausted' || String(e.message).includes('exceeds the maximum allowed size')) {
+        notifySyncError(`A HQ "${normalizedComic.name}" ultrapassou o limite de 1 MB por documento do Firestore (muitas capas coladas em Base64). Use URL direta da imagem ou remova imagens antigas.`, code);
+      } else {
+        notifySyncError(`Falha ao gravar "${normalizedComic.name}" na nuvem (${code}).`, code);
+      }
     }
   }
 
@@ -383,7 +473,7 @@ export async function patchComicFields(arg1, arg2, arg3) {
 
   const base = current[index];
   const nowIso = new Date().toISOString();
-  const merged = {
+  const mergedRaw = {
     ...base,
     ...cleanPartial,
     issueCovers: cleanPartial.issueCovers
@@ -394,6 +484,7 @@ export async function patchComicFields(arg1, arg2, arg3) {
       : (base.manualCovers || {}),
     updatedAt: nowIso
   };
+  const merged = sanitizeComicCovers(mergedRaw);
 
   const updated = [...current];
   updated[index] = merged;
@@ -403,6 +494,7 @@ export async function patchComicFields(arg1, arg2, arg3) {
     const docRef = doc(db, 'users', userId, 'comics', comicId);
     const firestorePatch = {
       ...cleanPartial,
+      pendingCovers: merged.pendingCovers,
       updatedAt: nowIso
     };
     if (cleanPartial.issueCovers) firestorePatch.issueCovers = merged.issueCovers;
@@ -411,14 +503,27 @@ export async function patchComicFields(arg1, arg2, arg3) {
     try {
       await updateDoc(docRef, firestorePatch);
     } catch (e) {
-      if (e?.code === 'not-found') {
+      const code = e?.code || 'unknown';
+      if (code === 'not-found') {
         try {
           await setDoc(docRef, buildComicPayload(merged));
         } catch (err2) {
           console.warn('⚠️ Falha no fallback setDoc do patch parcial:', err2.message);
+          notifySyncError(`Falha ao gravar atualização de "${merged.name}" na nuvem.`, err2?.code || code);
         }
+      } else if (code === 'permission-denied') {
+        const legacyPatch = { ...firestorePatch };
+        delete legacyPatch.synopsis;
+        delete legacyPatch.description;
+        delete legacyPatch.isbn;
+        delete legacyPatch.manualCovers;
+        try {
+          await updateDoc(docRef, legacyPatch);
+        } catch {}
+        notifySyncError('Permissão negada no Firestore ao salvar campo novo (sinopse/ISBN/manualCovers).', code);
       } else {
-        console.warn('⚠️ Falha ao aplicar patch parcial no Firestore:', e.message);
+        console.warn('⚠️ Falha ao aplicar patch parcial no Firestore:', code, e.message);
+        notifySyncError(`Erro ao sincronizar "${merged.name}" com a nuvem (${code}).`, code);
       }
     }
   }

@@ -398,6 +398,31 @@ export default function App() {
     return () => unsubscribe();
   }, [currentUser, guestMode, authLoading]);
 
+  // Listener de erros reais de sincronização no Firestore (exibe alerta visual imediato em vez de falhar silenciosamente)
+  useEffect(() => {
+    const handleSyncError = (e) => {
+      const msg = e?.detail?.message;
+      if (!msg) return;
+      setSeriesToast({
+        type: 'info',
+        message: 'Atenção na Sincronização em Nuvem',
+        detail: msg
+      });
+    };
+    window.addEventListener('hq-sync-error', handleSyncError);
+    return () => window.removeEventListener('hq-sync-error', handleSyncError);
+  }, []);
+
+  // Sincroniza o modal de detalhes caso ele já esteja aberto quando a coleção receber atualização da nuvem
+  useEffect(() => {
+    setViewingIssueDetail(prev => {
+      if (!prev || !prev.comic?.id) return prev;
+      const fresh = comics.find(c => c.id === prev.comic.id);
+      if (!fresh || fresh === prev.comic) return prev;
+      return { comic: fresh, issueNum: prev.issueNum };
+    });
+  }, [comics]);
+
   // Logout do Usuário com Limpeza Completa de Memória de Sessão
   const handleLogout = async () => {
     try {
@@ -1631,8 +1656,13 @@ export default function App() {
 
   // Selecionar uma capa alternativa do carrossel para ser a nova candidata pendente
   const handleSelectAlternative = async (comicId, issueNum, candidate) => {
-    const comic = comics.find(c => c.id === comicId);
+    const comic = comicsRef.current.find(c => c.id === comicId);
     if (!comic) return;
+
+    // Nunca cria sugestão pendente se a edição já possui capa fixada oficialmente
+    if (comic.issueCovers?.[issueNum] || comic.manualCovers?.[issueNum]) {
+      return;
+    }
 
     const freshPending = {
       ...(comic.pendingCovers || {}),
@@ -1645,17 +1675,13 @@ export default function App() {
       }
     };
 
-    const nextComic = {
-      ...comic,
-      pendingCovers: freshPending
-    };
-
-    const saved = await saveComic(nextComic);
+    const saved = await patchComicFields(comicId, { pendingCovers: freshPending });
     setComics(saved);
 
+    const freshComic = saved.find(c => c.id === comicId);
     setViewingIssueDetail(prev => {
-      if (!prev || prev.comic?.id !== comicId) return prev;
-      return { comic: nextComic, issueNum: prev.issueNum };
+      if (!prev || prev.comic?.id !== comicId || !freshComic) return prev;
+      return { comic: freshComic, issueNum: prev.issueNum };
     });
   };
 
@@ -1874,24 +1900,34 @@ export default function App() {
 
   // Forçar busca manual de capa na tela de detalhes
   const handleManualSearchCover = async (comic, issueNum) => {
+    const latestStart = comicsRef.current.find(c => c.id === comic.id) || comic;
+    if (latestStart.issueCovers?.[issueNum] || latestStart.manualCovers?.[issueNum]) {
+      return;
+    }
+
     setIsSearchingSingleCover(true);
     try {
-      const otherCoverUrls = Object.entries(comic.issueCovers || {})
+      const otherCoverUrls = Object.entries(latestStart.issueCovers || {})
         .filter(([k]) => k !== String(issueNum))
         .map(([, url]) => url)
         .concat(
-          Object.entries(comic.pendingCovers || {})
+          Object.entries(latestStart.pendingCovers || {})
             .filter(([k]) => k !== String(issueNum))
             .map(([, p]) => p?.coverUrl)
             .filter(Boolean)
         );
 
-      const allExcluded = Array.from(new Set([...(comic.rejectedCovers?.[issueNum] || []), ...otherCoverUrls]));
+      const allExcluded = Array.from(new Set([...(latestStart.rejectedCovers?.[issueNum] || []), ...otherCoverUrls]));
 
-      const res = await searchIssueCover(comic, issueNum, allExcluded);
+      const res = await searchIssueCover(latestStart, issueNum, allExcluded);
+      const latestAfter = comicsRef.current.find(c => c.id === comic.id) || latestStart;
+      if (latestAfter.issueCovers?.[issueNum] || latestAfter.manualCovers?.[issueNum]) {
+        return;
+      }
+
       if (res.found && res.coverUrl && !allExcluded.includes(res.coverUrl)) {
         const updatedPending = {
-          ...(comic.pendingCovers || {}),
+          ...(latestAfter.pendingCovers || {}),
           [issueNum]: {
             coverUrl: res.coverUrl,
             source: res.source,
@@ -1899,12 +1935,12 @@ export default function App() {
             title: res.title
           }
         };
-        const updatedComic = { ...comic, pendingCovers: updatedPending };
-        const updated = await saveComic(updatedComic);
+        const updated = await patchComicFields(comic.id, { pendingCovers: updatedPending });
         setComics(updated);
+        const freshComic = updated.find(c => c.id === comic.id);
         setViewingIssueDetail(prev => {
-          if (!prev || prev.comic?.id !== comic.id) return prev;
-          return { comic: updatedComic, issueNum };
+          if (!prev || prev.comic?.id !== comic.id || !freshComic) return prev;
+          return { comic: freshComic, issueNum };
         });
       } else {
         alert('Nenhuma capa localizada nos servidores para esta edição.');
@@ -1918,79 +1954,68 @@ export default function App() {
 
   // Ciclar tipo diretamente no card
   const handleCycleComicType = async (comic) => {
-    const currentIndex = COMIC_TYPES.indexOf(comic.type || 'Mensal');
+    const latest = comicsRef.current.find(c => c.id === comic.id) || comic;
+    const currentIndex = COMIC_TYPES.indexOf(latest.type || 'Mensal');
     const nextIndex = (currentIndex + 1) % COMIC_TYPES.length;
-    const updatedComic = { ...comic, type: COMIC_TYPES[nextIndex] };
-    const updated = await saveComic(updatedComic);
+    const updated = await patchComicFields(latest.id, { type: COMIC_TYPES[nextIndex] });
     setComics(updated);
   };
 
   // Ciclar editora diretamente no card
   const handleCycleComicPublisher = async (comic) => {
-    const currentIndex = PUBLISHERS.indexOf(comic.publisher || 'Marvel');
+    const latest = comicsRef.current.find(c => c.id === comic.id) || comic;
+    const currentIndex = PUBLISHERS.indexOf(latest.publisher || 'Marvel');
     const nextIndex = (currentIndex + 1) % PUBLISHERS.length;
-    const updatedComic = { ...comic, publisher: PUBLISHERS[nextIndex] };
-    const updated = await saveComic(updatedComic);
+    const updated = await patchComicFields(latest.id, { publisher: PUBLISHERS[nextIndex] });
     setComics(updated);
   };
 
   // Alternar visualização de dezenas ocultas anteriores
   const handleToggleHiddenChunks = async (comic) => {
-    const updatedComic = {
-      ...comic,
-      showHiddenChunks: !comic.showHiddenChunks
-    };
-    const updated = await saveComic(updatedComic);
+    const latest = comicsRef.current.find(c => c.id === comic.id) || comic;
+    const updated = await patchComicFields(latest.id, { showHiddenChunks: !latest.showHiddenChunks });
     setComics(updated);
   };
 
   // Alternar expandir/recolher bloco resumido (ex: 01..10)
   const handleToggleChunkExpand = async (comic, chunkStart) => {
-    const currentExpanded = comic.expandedChunks || [];
+    const latest = comicsRef.current.find(c => c.id === comic.id) || comic;
+    const currentExpanded = latest.expandedChunks || [];
     const isExpanded = currentExpanded.includes(chunkStart);
     const newExpanded = isExpanded
       ? currentExpanded.filter(c => c !== chunkStart)
       : [...currentExpanded, chunkStart];
 
-    const updatedComic = {
-      ...comic,
-      expandedChunks: newExpanded
-    };
-
-    const updated = await saveComic(updatedComic);
+    const updated = await patchComicFields(latest.id, { expandedChunks: newExpanded });
     setComics(updated);
   };
 
   // Encerrar item / Minissérie (conclui e resume até o maior número marcado)
   const handleToggleCompleteSeries = async (comic) => {
-    if (comic.isCompleted) {
-      const updatedComic = {
-        ...comic,
+    const latest = comicsRef.current.find(c => c.id === comic.id) || comic;
+    if (latest.isCompleted) {
+      const updated = await patchComicFields(latest.id, {
         isCompleted: false,
         completedUntil: null
-      };
-      const updated = await saveComic(updatedComic);
+      });
       setComics(updated);
       return;
     }
 
-    const startFrom = typeof comic.startFrom === 'number' && comic.startFrom > 1 ? comic.startFrom : 1;
-    const maxNum = comic.ownedNumbers && comic.ownedNumbers.length > 0 
-      ? Math.max(...comic.ownedNumbers) 
+    const startFrom = typeof latest.startFrom === 'number' && latest.startFrom > 1 ? latest.startFrom : 1;
+    const maxNum = latest.ownedNumbers && latest.ownedNumbers.length > 0 
+      ? Math.max(...latest.ownedNumbers) 
       : startFrom;
 
     const count = Math.max(1, maxNum - startFrom + 1);
     const completeRange = Array.from({ length: count }, (_, i) => startFrom + i);
 
-    const updatedComic = {
-      ...comic,
+    const updated = await patchComicFields(latest.id, {
       isCompleted: true,
       completedUntil: maxNum,
       ownedNumbers: completeRange,
       expandedChunks: []
-    };
-
-    const updated = await saveComic(updatedComic);
+    });
     setComics(updated);
   };
 
@@ -2034,7 +2059,7 @@ export default function App() {
     }
   };
 
-  // Salvar alteração no modal de edição
+  // Salvar alteração no modal de edição usando patch parcial para nunca sobrescrever capas fixadas
   const handleSaveEdit = async () => {
     if (!editingComic) return;
     const trimmed = editNameInput.trim();
@@ -2042,8 +2067,7 @@ export default function App() {
     const parsedStart = parseInt(editStartFromInput, 10);
     const startFrom = !isNaN(parsedStart) && parsedStart > 1 ? parsedStart : 1;
 
-    const updatedComic = {
-      ...editingComic,
+    const updated = await patchComicFields(editingComic.id, {
       name: trimmed,
       type: editTypeInput,
       publisher: editPublisherInput,
@@ -2052,9 +2076,7 @@ export default function App() {
       brazilPublisher: editBrazilPublisherInput.trim(),
       mainHero: editMainHeroInput.trim(),
       synopsis: editSynopsisInput.trim()
-    };
-
-    const updated = await saveComic(updatedComic);
+    });
     setComics(updated);
     setEditingComic(null);
   };
@@ -2079,8 +2101,9 @@ export default function App() {
   const handleSaveIssueTitle = async () => {
     if (!issueTitleModal) return;
     const { comic, issueNum } = issueTitleModal;
+    const latest = comicsRef.current.find(c => c.id === comic.id) || comic;
     const trimmed = issueTitleInput.trim();
-    const updatedTitles = { ...(comic.issueTitles || {}) };
+    const updatedTitles = { ...(latest.issueTitles || {}) };
     
     if (trimmed) {
       updatedTitles[issueNum] = trimmed;
@@ -2088,12 +2111,7 @@ export default function App() {
       delete updatedTitles[issueNum];
     }
 
-    const updatedComic = {
-      ...comic,
-      issueTitles: updatedTitles
-    };
-
-    const updated = await saveComic(updatedComic);
+    const updated = await patchComicFields(latest.id, { issueTitles: updatedTitles });
     setComics(updated);
     setIssueTitleModal(null);
   };
@@ -2246,94 +2264,69 @@ export default function App() {
     return comics.filter(c => analyzeComicMissingData(c).hasMissingMetadata).length;
   }, [comics]);
 
-  // Completar APENAS dados faltantes de uma HQ específica (metadados vazios e/ou capas ausentes)
-  const handleCompleteMissingData = async (comicId, fieldsConfig) => {
+  // Etapa 1 de Completar Faltantes: SOMENTE busca dados faltantes (não salva nada ainda) para revisão do usuário
+  const handlePreviewMissingData = async (comicId, fieldsConfig) => {
     const target = comicsRef.current.find(c => c.id === comicId);
     if (!target) return null;
 
-    const updatedFields = [];
-    let updatedCovers = 0;
+    const fields = {};
+    const sources = {};
+    const covers = [];
 
     // 1. Metadados em branco
-    const needsAnyMeta =
-      (fieldsConfig.synopsis && !(target.synopsis || target.description || '').trim()) ||
-      (fieldsConfig.startYear && !(target.startYear || '').trim()) ||
-      (fieldsConfig.brazilPublisher && !(target.brazilPublisher || '').trim()) ||
-      (fieldsConfig.mainHero && !(target.mainHero || '').trim());
+    const needsSynopsis = fieldsConfig.synopsis && !(target.synopsis || target.description || '').trim();
+    const needsYear = fieldsConfig.startYear && !(target.startYear || '').trim();
+    const needsBrPub = fieldsConfig.brazilPublisher && !(target.brazilPublisher || '').trim();
+    const needsHero = fieldsConfig.mainHero && !(target.mainHero || '').trim();
 
-    if (needsAnyMeta) {
+    if (needsSynopsis || needsYear || needsBrPub || needsHero) {
       try {
         const meta = await fetchComicMetadataOnline(target.name, target);
-        const freshAfterMeta = comicsRef.current.find(c => c.id === comicId) || target;
-        const patch = {};
-
-        if (fieldsConfig.synopsis && !(freshAfterMeta.synopsis || freshAfterMeta.description || '').trim() && meta?.synopsis) {
-          patch.synopsis = meta.synopsis;
-          updatedFields.push('Sinopse');
-        }
-        if (fieldsConfig.startYear && !(freshAfterMeta.startYear || '').trim() && meta?.startYear) {
-          patch.startYear = meta.startYear;
-          updatedFields.push('Ano');
-        }
-        if (fieldsConfig.brazilPublisher && !(freshAfterMeta.brazilPublisher || '').trim() && meta?.brazilPublisher) {
-          patch.brazilPublisher = meta.brazilPublisher;
-          updatedFields.push('Editora BR');
-        }
-        if (fieldsConfig.mainHero && !(freshAfterMeta.mainHero || '').trim() && meta?.mainHero) {
-          patch.mainHero = meta.mainHero;
-          updatedFields.push('Herói');
-        }
-
-        if (Object.keys(patch).length > 0) {
-          const saved = await patchComicFields(comicId, patch);
-          setComics(saved);
+        if (meta) {
+          if (needsSynopsis && meta.synopsis) {
+            fields.synopsis = meta.synopsis;
+            sources.synopsis = meta.sources?.synopsis || 'Web PT-BR';
+          }
+          if (needsYear && meta.startYear) {
+            fields.startYear = meta.startYear;
+            sources.startYear = meta.sources?.startYear || 'Web PT-BR';
+          }
+          if (needsBrPub && meta.brazilPublisher) {
+            fields.brazilPublisher = meta.brazilPublisher;
+            sources.brazilPublisher = meta.sources?.brazilPublisher || 'Web PT-BR';
+          }
+          if (needsHero && meta.mainHero) {
+            fields.mainHero = meta.mainHero;
+            sources.mainHero = meta.sources?.mainHero || 'Web PT-BR';
+          }
         }
       } catch (err) {
-        console.warn('Erro ao completar metadados faltantes:', err);
+        console.warn('Erro ao buscar prévia de metadados faltantes:', err);
       }
     }
 
-    // 2. Capas faltantes (apenas se o usuário marcou a opção e somente para edições sem issueCovers/manualCovers)
+    // 2. Capas faltantes (apenas se marcado e somente para edições sem issueCovers/manualCovers)
     if (fieldsConfig.covers) {
-      const latestForCovers = comicsRef.current.find(c => c.id === comicId) || target;
-      const analysis = analyzeComicMissingData(latestForCovers);
-
+      const analysis = analyzeComicMissingData(target);
       for (const n of analysis.missingIssueNums) {
         const key = `${comicId}_${n}`;
-        const cur = comicsRef.current.find(c => c.id === comicId);
-        if (!cur || cur.issueCovers?.[n] || cur.manualCovers?.[n] || lockedIssuesRef.current.has(key)) {
+        if (target.issueCovers?.[n] || target.manualCovers?.[n] || lockedIssuesRef.current.has(key)) {
           continue;
         }
-
-        const otherCoverUrls = Object.entries(cur.issueCovers || {})
+        const otherCoverUrls = Object.entries(target.issueCovers || {})
           .filter(([k]) => k !== String(n))
           .map(([, url]) => url);
-        const excluded = Array.from(new Set([...(cur.rejectedCovers?.[n] || []), ...otherCoverUrls]));
-
+        const excluded = Array.from(new Set([...(target.rejectedCovers?.[n] || []), ...otherCoverUrls]));
         try {
-          const res = await searchIssueCover(cur, n, excluded);
-          const freshAfter = comicsRef.current.find(c => c.id === comicId);
-          if (!freshAfter || freshAfter.issueCovers?.[n] || freshAfter.manualCovers?.[n] || lockedIssuesRef.current.has(key)) {
-            continue;
-          }
+          const res = await searchIssueCover(target, n, excluded);
           if (res?.found && res.coverUrl && !excluded.includes(res.coverUrl)) {
-            updatedCovers++;
-            const savedCover = await patchComicFields(comicId, {
-              pendingCovers: {
-                ...(freshAfter.pendingCovers || {}),
-                [n]: {
-                  coverUrl: res.coverUrl,
-                  source: res.source,
-                  year: res.year,
-                  title: res.title
-                }
-              },
-              searchedIssues: {
-                ...(freshAfter.searchedIssues || {}),
-                [n]: true
-              }
+            covers.push({
+              issueNum: n,
+              coverUrl: res.coverUrl,
+              source: res.source,
+              year: res.year,
+              title: res.title
             });
-            setComics(savedCover);
           }
         } catch {}
       }
@@ -2341,9 +2334,62 @@ export default function App() {
 
     return {
       comicName: target.name,
-      updatedFields,
-      updatedCovers
+      fields,
+      sources,
+      covers
     };
+  };
+
+  // Etapa 2 de Completar Faltantes: Salva SOMENTE os campos revisados e confirmados pelo usuário
+  const handleApplyMissingData = async (comicId, approvedPatch, approvedCovers = []) => {
+    try {
+      const fresh = comicsRef.current.find(c => c.id === comicId);
+      if (!fresh) return { ok: false, error: 'HQ não encontrada.' };
+
+      const finalPatch = {};
+      if (approvedPatch.synopsis && !(fresh.synopsis || fresh.description || '').trim()) {
+        finalPatch.synopsis = approvedPatch.synopsis;
+      }
+      if (approvedPatch.startYear && !(fresh.startYear || '').trim()) {
+        finalPatch.startYear = approvedPatch.startYear;
+      }
+      if (approvedPatch.brazilPublisher && !(fresh.brazilPublisher || '').trim()) {
+        finalPatch.brazilPublisher = approvedPatch.brazilPublisher;
+      }
+      if (approvedPatch.mainHero && !(fresh.mainHero || '').trim()) {
+        finalPatch.mainHero = approvedPatch.mainHero;
+      }
+
+      if (approvedCovers.length > 0) {
+        const updatedPending = { ...(fresh.pendingCovers || {}) };
+        const updatedSearched = { ...(fresh.searchedIssues || {}) };
+        approvedCovers.forEach(c => {
+          const n = c.issueNum;
+          const key = `${comicId}_${n}`;
+          if (!fresh.issueCovers?.[n] && !fresh.manualCovers?.[n] && !lockedIssuesRef.current.has(key)) {
+            updatedPending[n] = {
+              coverUrl: c.coverUrl,
+              source: c.source,
+              year: c.year,
+              title: c.title
+            };
+            updatedSearched[n] = true;
+          }
+        });
+        finalPatch.pendingCovers = updatedPending;
+        finalPatch.searchedIssues = updatedSearched;
+      }
+
+      if (Object.keys(finalPatch).length === 0) {
+        return { ok: true };
+      }
+
+      const saved = await patchComicFields(comicId, finalPatch);
+      setComics(saved);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err?.message || 'Erro ao salvar alterações.' };
+    }
   };
 
   // Helpers de estilo de Editora (incluindo Crossover)
@@ -5173,7 +5219,7 @@ export default function App() {
         onLogout={handleLogout}
       />
 
-      {/* CENTRAL COMPLETAR DADOS FALTANTES (INDIVIDUAL + EM LOTE) */}
+      {/* CENTRAL COMPLETAR DADOS FALTANTES (BUSCA + REVISÃO E CONFIRMAÇÃO) */}
       <MissingDataModal
         isOpen={showMissingDataModal}
         onClose={() => {
@@ -5182,7 +5228,8 @@ export default function App() {
         }}
         comics={comics}
         targetComicId={missingDataTargetComicId}
-        onCompleteComicMissingData={handleCompleteMissingData}
+        onPreviewMissingData={handlePreviewMissingData}
+        onApplyMissingData={handleApplyMissingData}
       />
 
       {/* MODAL MEU PERFIL */}
