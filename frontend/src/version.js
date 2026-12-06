@@ -1,6 +1,14 @@
 /**
  * Versão e Nome do Sistema
  * Gerenciado automaticamente pelo Agente Orquestrador sob o padrão SemVer (MAJOR.MINOR.PATCH)
+ * v1.16.0: Blindagem total de capas coladas/fixadas (lockedIssuesRef + manualCovers + comicsRef evitando
+ *          sobrescrita por snapshots em segundo plano + controle Pausar/Retomar do robô), novo motor
+ *          paralelo ultra-rápido de busca de capas (Panini Brasil + Web Retrato + Fandom Top 2 + Google
+ *          Books em ~1s com cache TTL e penalização severa para variantes/textless), correção completa
+ *          da gravação de Sinopse e ISBN no Firestore (buildComicPayload + patchComicFields com updateDoc),
+ *          Central "Completar Dados Faltantes" (individual e em lote para preencher apenas campos vazios),
+ *          novo logotipo oficial vetorial Quadrinhos Neo-Pop (AppLogo + favicon SVG) e nova editora
+ *          "Crossover" com gradiente tricolor em todo o catálogo, filtros e parser de voz.
  * v1.15.0: Botões duplos de controle em grade 50/50 na tela principal ('Adicionar HQ +' e 'Filtrar HQ' com ícone de funil)
  *          com áreas de inclusão e de filtros recolhidas por padrão em acordeão expansível para visão limpa do catálogo;
  *          persistência completa de sessão no localStorage do último modo de exibição (Consulta / Edição / Consulta Capa /
@@ -105,4 +113,4 @@
  *         fallback progressivo para edições mais antigas ao rejeitar uma capa.
  */
 export const APP_NAME = 'HQ Collections';
-export const APP_VERSION = '1.15.0';
+export const APP_VERSION = '1.16.0';

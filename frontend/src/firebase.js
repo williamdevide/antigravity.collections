@@ -4,6 +4,7 @@ import {
   collection, 
   doc, 
   setDoc, 
+  updateDoc,
   deleteDoc, 
   onSnapshot,
   getDocs,
@@ -260,6 +261,49 @@ export function subscribeComics(userId, onUpdate, onStatusChange) {
 }
 
 /**
+ * Monta o payload completo da HQ preservando quaisquer campos extras e todos os metadados
+ * (incluindo sinopse, ISBN e capas manuais), filtrando `id` e valores `undefined`.
+ */
+function buildComicPayload(comic) {
+  const extras = {};
+  Object.entries(comic || {}).forEach(([k, v]) => {
+    if (k !== 'id' && v !== undefined) {
+      extras[k] = v;
+    }
+  });
+
+  return {
+    ...extras,
+    name: comic.name,
+    type: comic.type || 'Mensal',
+    publisher: comic.publisher || 'Marvel',
+    startFrom: typeof comic.startFrom === 'number' ? comic.startFrom : 1,
+    showHiddenChunks: Boolean(comic.showHiddenChunks),
+    ownedNumbers: comic.ownedNumbers || [],
+    issueStates: comic.issueStates || {},
+    issueCovers: comic.issueCovers || {},
+    pendingCovers: comic.pendingCovers || {},
+    rejectedCovers: comic.rejectedCovers || {},
+    searchedIssues: comic.searchedIssues || {},
+    issueTitles: comic.issueTitles || {},
+    manualCovers: comic.manualCovers || {},
+    position: typeof comic.position === 'number' ? comic.position : 0,
+    isCompleted: Boolean(comic.isCompleted),
+    completedUntil: comic.completedUntil || null,
+    highestOpenedChunk: comic.highestOpenedChunk || 10,
+    expandedChunks: comic.expandedChunks || [],
+    startYear: comic.startYear || '',
+    brazilPublisher: comic.brazilPublisher || '',
+    mainHero: comic.mainHero || '',
+    synopsis: comic.synopsis || comic.description || '',
+    isbn: comic.isbn || '',
+    preferredSeries: comic.preferredSeries || null,
+    createdAt: comic.createdAt || new Date().toISOString(),
+    updatedAt: new Date().toISOString()
+  };
+}
+
+/**
  * Salva ou atualiza uma HQ tanto no Firestore quanto no LocalStorage do usuário.
  * Suporta polimorfismo: saveComic(comic) ou saveComic(userId, comic).
  */
@@ -270,48 +314,112 @@ export async function saveComic(arg1, arg2) {
     return loadFromLocalStorage(userId);
   }
 
+  const normalizedComic = {
+    ...comic,
+    synopsis: comic.synopsis || comic.description || '',
+    isbn: comic.isbn || '',
+    manualCovers: comic.manualCovers || {}
+  };
+
   // 1. Salva no LocalStorage imediatamente
   const current = loadFromLocalStorage(userId);
-  const index = current.findIndex(c => c.id === comic.id);
+  const index = current.findIndex(c => c.id === normalizedComic.id);
   let updated;
   if (index >= 0) {
     updated = [...current];
-    updated[index] = comic;
+    updated[index] = normalizedComic;
   } else {
-    updated = [...current, comic];
+    updated = [...current, normalizedComic];
   }
   saveToLocalStorage(updated, userId);
 
-  // 2. Sincroniza com a subcoleção do usuário no Firestore se disponível
+  // 2. Sincroniza com a subcoleção do usuário no Firestore com payload completo para refletir deleções de chaves em mapas
   if (db && isFirebaseInitialized && userId && userId !== 'guest') {
     try {
-      const docRef = doc(db, 'users', userId, 'comics', comic.id);
-      await setDoc(docRef, {
-        name: comic.name,
-        type: comic.type || 'Mensal',
-        publisher: comic.publisher || 'Marvel',
-        startFrom: typeof comic.startFrom === 'number' ? comic.startFrom : 1,
-        showHiddenChunks: Boolean(comic.showHiddenChunks),
-        ownedNumbers: comic.ownedNumbers || [],
-        issueStates: comic.issueStates || {},
-        issueCovers: comic.issueCovers || {},
-        pendingCovers: comic.pendingCovers || {},
-        rejectedCovers: comic.rejectedCovers || {},
-        searchedIssues: comic.searchedIssues || {},
-        issueTitles: comic.issueTitles || {},
-        position: typeof comic.position === 'number' ? comic.position : 0,
-        isCompleted: Boolean(comic.isCompleted),
-        completedUntil: comic.completedUntil || null,
-        highestOpenedChunk: comic.highestOpenedChunk || 10,
-        expandedChunks: comic.expandedChunks || [],
-        startYear: comic.startYear || '',
-        brazilPublisher: comic.brazilPublisher || '',
-        mainHero: comic.mainHero || '',
-        preferredSeries: comic.preferredSeries || null,
-        updatedAt: new Date().toISOString()
-      });
+      const docRef = doc(db, 'users', userId, 'comics', normalizedComic.id);
+      await setDoc(docRef, buildComicPayload(normalizedComic));
     } catch (e) {
       console.warn('⚠️ Falha ao sincronizar com o Firestore:', e.message);
+    }
+  }
+
+  return updated;
+}
+
+/**
+ * Aplica atualização parcial segura em uma HQ sem sobrescrever capas fixadas/manuais na nuvem
+ * quando esses campos não fazem parte do patch.
+ * Suporta: patchComicFields(comicId, partialFields) ou patchComicFields(userId, comicId, partialFields)
+ */
+export async function patchComicFields(arg1, arg2, arg3) {
+  let userId;
+  let comicId;
+  let partialFields;
+
+  if (arg3 !== undefined) {
+    userId = arg1 || auth?.currentUser?.uid || 'guest';
+    comicId = arg2;
+    partialFields = arg3;
+  } else {
+    userId = auth?.currentUser?.uid || 'guest';
+    comicId = arg1;
+    partialFields = arg2;
+  }
+
+  if (!comicId || !partialFields || typeof partialFields !== 'object') {
+    return loadFromLocalStorage(userId);
+  }
+
+  const cleanPartial = {};
+  Object.entries(partialFields).forEach(([k, v]) => {
+    if (k !== 'id' && v !== undefined) {
+      cleanPartial[k] = v;
+    }
+  });
+
+  const current = loadFromLocalStorage(userId);
+  const index = current.findIndex(c => c.id === comicId);
+  if (index < 0) return current;
+
+  const base = current[index];
+  const nowIso = new Date().toISOString();
+  const merged = {
+    ...base,
+    ...cleanPartial,
+    issueCovers: cleanPartial.issueCovers
+      ? { ...(base.issueCovers || {}), ...cleanPartial.issueCovers }
+      : (base.issueCovers || {}),
+    manualCovers: cleanPartial.manualCovers
+      ? { ...(base.manualCovers || {}), ...cleanPartial.manualCovers }
+      : (base.manualCovers || {}),
+    updatedAt: nowIso
+  };
+
+  const updated = [...current];
+  updated[index] = merged;
+  saveToLocalStorage(updated, userId);
+
+  if (db && isFirebaseInitialized && userId && userId !== 'guest') {
+    const docRef = doc(db, 'users', userId, 'comics', comicId);
+    const firestorePatch = {
+      ...cleanPartial,
+      updatedAt: nowIso
+    };
+    if (cleanPartial.issueCovers) firestorePatch.issueCovers = merged.issueCovers;
+    if (cleanPartial.manualCovers) firestorePatch.manualCovers = merged.manualCovers;
+
+    try {
+      await updateDoc(docRef, firestorePatch);
+    } catch (e) {
+      if (e?.code === 'not-found') {
+        try {
+          await setDoc(docRef, buildComicPayload(merged));
+        } catch (err2) {
+          console.warn('⚠️ Falha no fallback setDoc do patch parcial:', err2.message);
+        }
+      } else {
+        console.warn('⚠️ Falha ao aplicar patch parcial no Firestore:', e.message);
+      }
     }
   }
 
@@ -389,30 +497,7 @@ export async function saveComicsBatch(arg1, arg2) {
     try {
       const promises = comicsToUpdate.map(comic => {
         const docRef = doc(db, 'users', userId, 'comics', comic.id);
-        return setDoc(docRef, {
-          name: comic.name,
-          type: comic.type || 'Mensal',
-          publisher: comic.publisher || 'Marvel',
-          startFrom: typeof comic.startFrom === 'number' ? comic.startFrom : 1,
-          showHiddenChunks: Boolean(comic.showHiddenChunks),
-          ownedNumbers: comic.ownedNumbers || [],
-          issueStates: comic.issueStates || {},
-          issueCovers: comic.issueCovers || {},
-          pendingCovers: comic.pendingCovers || {},
-          rejectedCovers: comic.rejectedCovers || {},
-          searchedIssues: comic.searchedIssues || {},
-          issueTitles: comic.issueTitles || {},
-          position: typeof comic.position === 'number' ? comic.position : 0,
-          isCompleted: Boolean(comic.isCompleted),
-          completedUntil: comic.completedUntil || null,
-          highestOpenedChunk: comic.highestOpenedChunk || 10,
-          expandedChunks: comic.expandedChunks || [],
-          startYear: comic.startYear || '',
-          brazilPublisher: comic.brazilPublisher || '',
-          mainHero: comic.mainHero || '',
-          preferredSeries: comic.preferredSeries || null,
-          updatedAt: new Date().toISOString()
-        });
+        return setDoc(docRef, buildComicPayload(comic));
       });
       await Promise.all(promises);
     } catch (e) {

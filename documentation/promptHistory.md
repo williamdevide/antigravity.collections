@@ -468,6 +468,38 @@ atualize com a versão correta o titulo da aba do navegador
 /agente-orquestrador /grill-me /goal a busca no site da panini tambem estava bem melhor. nas buscas por wolverine nem todos estão retornando as capas corretas
 ```
 
+### Prompt 31
+```text
+/agente-orquestrador /grill-me /goal estamos com alguns problemas graves a serem corrigidos:
+- depois que anexo e confirmo uma imagem (por exemplo com o copiar colar) ele continua buscando e substituindo a foto anexada por uma sugestão (e para piorar, sempre incorreta)
+- a busca de imagens está muito ruim, se eu entro manualmente no google ou no site da panini acho a capa de primeira, mas nossa busca retorna diversas opções menos a correta.
+- quando busco pelo isbn e ele encontra a publicação, exibe todas as informações, mas não esta salvando a sinopse da hq / descrição do conteudo. verifique todas as gravações. 
+- quero uma forma de buscar somente os dados que estejam faltando para cada publicação
+- a busca de imagens alem de incorreta esta muito lenta
+- importantissimo, não  zere de forma alguma a base de dados atual, lá está minha coleção
+- crie um logotipo para nossa hqcollections que seja super legal
+- em editora crie a opção crossover
+```
+
+### Resposta Grill-Me / Interação 47
+```text
+Pergunta: Para a nova busca de capas (agora rápida e com fonte web de imagens), como você prefere que o robô em segundo plano funcione?
+Resposta do Usuário: (Recommended) Híbrido Inteligente e Seguro: Busca rápida (~1-2s) usando Panini + Busca Web de Imagens Retrato (estilo Google/Bing) + Fandom, nunca sobrescrevendo capas fixadas/coladas, e rodando em 2º plano apenas para edições ainda sem capa (com botão de pausar/ativar)
+```
+
+### Resposta Grill-Me / Interação 48
+```text
+Pergunta: Sobre o novo recurso de "buscar somente os dados que estejam faltando para cada publicação", como você prefere acioná-lo e quais campos ele deve cobrir?
+Resposta do Usuário: (Recommended) Central "Completar Dados Faltantes" (Individual + Em Lote): Mostra quais campos estão vazios em cada HQ (Sinopse, Ano de Início, Editora BR, Herói Principal e Capas faltantes), permite escolher quais tipos completar via checkboxes e preenche SOMENTE os campos em branco sem nunca alterar nada já preenchido, acessível tanto no Menu Hambúrguer (para toda a coleção) quanto dentro de cada HQ (card/modal de edição)
+```
+
+### Resposta Grill-Me / Interação 49
+```text
+Pergunta: Para o novo logotipo da HQs Collections (que aparecerá no cabeçalho, tela de abertura/Splash, tela de Login, menu lateral e ícone da aba/favicon), qual estilo visual você prefere?
+Resposta do Usuário: (Recommended) Emblema Quadrinhos Neo-Pop / Heroico (SVG Vetorial Nítido + Favicon): Escudo/gibi aberto estilizado com raio dinâmico, páginas em leque e monograma "HQ" em gradiente Dourado/Âmbar, Vermelho Marvel e Azul Ciano Neon — escala perfeitamente do favicon ao Splash Screen sem pesar no carregamento
+```
+
+
 ## Sessão: 06/11/2026
 
 ### Prompt 31

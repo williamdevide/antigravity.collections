@@ -306,6 +306,10 @@ export function getRelevantWikis(title, publisher, hero = '') {
     wikis.push('marvel');
   }
 
+  if (normPub.includes('crossover')) {
+    wikis.push('marvel', 'dc');
+  }
+
   // Priorização baseada na editora selecionada pelo usuário
   if (normPub.includes('dc') || normPub.includes('vertigo')) {
     if (!wikis.includes('dc')) {
@@ -518,6 +522,28 @@ export async function searchPaniniClientSide(title, issueNum, rejectedUrls = [],
   }
 }
 
+// Cache em memória da sessão do navegador para acelerar navegação entre edições
+const CLIENT_COVER_CACHE = new Map();
+const CLIENT_CACHE_TTL = 5 * 60 * 1000;
+
+function getClientCache(key) {
+  const item = CLIENT_COVER_CACHE.get(key);
+  if (!item) return null;
+  if (Date.now() - item.ts > CLIENT_CACHE_TTL) {
+    CLIENT_COVER_CACHE.delete(key);
+    return null;
+  }
+  return item.data;
+}
+
+function setClientCache(key, data) {
+  if (CLIENT_COVER_CACHE.size > 200) {
+    const first = CLIENT_COVER_CACHE.keys().next().value;
+    if (first) CLIENT_COVER_CACHE.delete(first);
+  }
+  CLIENT_COVER_CACHE.set(key, { ts: Date.now(), data });
+}
+
 export async function searchIssueCover(comic, issueNum, rejectedUrls = []) {
   const title = comic.name;
   const publisher = comic.publisher || 'Marvel';
@@ -527,22 +553,27 @@ export async function searchIssueCover(comic, issueNum, rejectedUrls = []) {
   const issueTitle = comic.issueTitles?.[issueNum] || '';
   const startYear = comic.startYear || '';
 
+  const cacheKey = `single|${title}|${issue}|${publisher}|${brazilPublisher}`;
+  if (rejectedUrls.length === 0) {
+    const cached = getClientCache(cacheKey);
+    if (cached) return cached;
+  }
+
   const extraMeta = { mainHero, brazilPublisher, issueTitle, startYear };
   const extraParams = `&hero=${encodeURIComponent(mainHero)}&brazilPub=${encodeURIComponent(brazilPublisher)}&issueTitle=${encodeURIComponent(issueTitle)}&startYear=${encodeURIComponent(startYear)}`;
   const rejectedParam = rejectedUrls.length > 0 ? `&rejected=${encodeURIComponent(rejectedUrls.join(','))}` : '';
 
-  // Parâmetros da série confirmada para guiar as outras edições
   const prefSeries = comic.preferredSeries;
   const prefYearParam = prefSeries?.year ? `&prefYear=${encodeURIComponent(prefSeries.year)}` : '';
   const prefVolParam = prefSeries?.volume ? `&prefVol=${encodeURIComponent(prefSeries.volume)}` : '';
   const prefSrcParam = prefSeries?.source ? `&prefSource=${encodeURIComponent(prefSeries.source)}` : '';
   const prefParams = `${prefYearParam}${prefVolParam}${prefSrcParam}`;
 
-  // 1. Tentar primeiro o endpoint relativo /api/scrape-cover (Vercel Serverless / Proxy local)
+  // 1. Endpoint Serverless /api/scrape-cover (Vercel / Vite Dev Middleware com busca paralela Panini + Bing + Fandom + GoogleBooks)
   try {
     const relativeUrl = `/api/scrape-cover?title=${encodeURIComponent(title)}&issue=${encodeURIComponent(issue)}&publisher=${encodeURIComponent(publisher)}${rejectedParam}${prefParams}${extraParams}`;
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 4000);
+    const timeoutId = setTimeout(() => controller.abort(), 7500);
 
     const resp = await fetch(relativeUrl, { signal: controller.signal });
     clearTimeout(timeoutId);
@@ -550,104 +581,125 @@ export async function searchIssueCover(comic, issueNum, rejectedUrls = []) {
     if (resp.ok) {
       const data = await resp.json();
       if (data && data.found && data.coverUrl && !rejectedUrls.includes(data.coverUrl)) {
-        return {
+        const resObj = {
           found: true,
           coverUrl: data.coverUrl,
-          source: data.source || 'Panini Brasil (panini.com.br)',
+          source: data.source || 'Panini Brasil / Web',
           year: data.year || 2025,
           title: data.title || `${title} #${issue}`,
           candidates: data.candidates || []
         };
+        if (rejectedUrls.length === 0) setClientCache(cacheKey, resObj);
+        return resObj;
       }
     }
   } catch {
-    // Prosseguir para tentar o servidor Express local na porta 3001
+    // Prosseguir para fallback apenas se necessário
   }
 
-  // 2. Tentar endpoint do backend Express local se estiver ativo na porta 3001
-  try {
-    const backendUrl = `http://localhost:3001/api/scrape-cover?title=${encodeURIComponent(title)}&issue=${encodeURIComponent(issue)}&publisher=${encodeURIComponent(publisher)}${rejectedParam}${prefParams}${extraParams}`;
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 3500);
+  // 2. Endpoint Express local porta 3001 (somente em localhost)
+  const isLocalHost = typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
+  if (isLocalHost) {
+    try {
+      const backendUrl = `http://localhost:3001/api/scrape-cover?title=${encodeURIComponent(title)}&issue=${encodeURIComponent(issue)}&publisher=${encodeURIComponent(publisher)}${rejectedParam}${prefParams}${extraParams}`;
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 3500);
 
-    const resp = await fetch(backendUrl, { signal: controller.signal });
-    clearTimeout(timeoutId);
+      const resp = await fetch(backendUrl, { signal: controller.signal });
+      clearTimeout(timeoutId);
 
-    if (resp.ok) {
-      const data = await resp.json();
-      if (data && data.found && data.coverUrl && !rejectedUrls.includes(data.coverUrl)) {
-        return {
-          found: true,
-          coverUrl: data.coverUrl,
-          source: data.source || 'Panini Brasil (panini.com.br)',
-          year: data.year || 2025,
-          title: data.title || `${title} #${issue}`,
-          candidates: data.candidates || []
-        };
+      if (resp.ok) {
+        const data = await resp.json();
+        if (data && data.found && data.coverUrl && !rejectedUrls.includes(data.coverUrl)) {
+          return {
+            found: true,
+            coverUrl: data.coverUrl,
+            source: data.source || 'Panini Brasil / Web',
+            year: data.year || 2025,
+            title: data.title || `${title} #${issue}`,
+            candidates: data.candidates || []
+          };
+        }
       }
+    } catch {
+      // Prosseguir para fallback no cliente
     }
-  } catch (err) {
-    // Prosseguir para contingência no cliente
   }
 
-  // 3. Contingência: Forçar busca direta no site da Panini Brasil via proxy de cliente
+  // 3. Fallback rápido no cliente: Fandom Top 2 + Google Books + OpenLibrary em paralelo (sem proxies lentos)
   try {
-    const paniniDirect = await searchPaniniClientSide(title, issueNum, rejectedUrls, false, prefSeries);
-    if (paniniDirect && paniniDirect.coverUrl) {
-      return {
-        found: true,
-        coverUrl: paniniDirect.coverUrl,
-        source: paniniDirect.source,
-        year: paniniDirect.year,
-        title: paniniDirect.title
-      };
-    }
-  } catch (err) {
-    // Prosseguir para Fandom
-  }
+    const [fandomRes, gbRes, olRes] = await Promise.allSettled([
+      searchFandomClient(title, issueNum, publisher, rejectedUrls, prefSeries, false, extraMeta),
+      searchGoogleBooksClient(title, issueNum, rejectedUrls, false),
+      searchOpenLibraryClient(title, issueNum, rejectedUrls, prefSeries, false, extraMeta)
+    ]);
 
-  // 4. Busca direta no Fandom MediaWiki (Multi-Wiki inteligente com preferências de Herói e Título de Edição)
-  try {
-    const fandomResult = await searchFandomClient(title, issueNum, publisher, rejectedUrls, prefSeries, false, extraMeta);
-    if (fandomResult && fandomResult.coverUrl) {
-      return {
-        found: true,
-        coverUrl: fandomResult.coverUrl,
-        source: fandomResult.source,
-        year: fandomResult.year,
-        title: fandomResult.title
-      };
-    }
-  } catch (err) {
-    console.warn('Fandom client fetch error:', err);
-  }
+    const directCandidates = [
+      fandomRes.status === 'fulfilled' ? fandomRes.value : null,
+      gbRes.status === 'fulfilled' ? gbRes.value : null,
+      olRes.status === 'fulfilled' ? olRes.value : null
+    ].filter(c => c && c.coverUrl && !rejectedUrls.includes(c.coverUrl));
 
-  // 5. Fallback no OpenLibrary (com consultas combinadas de Herói, Editora e Título da Edição)
-  try {
-    const olResult = await searchOpenLibraryClient(title, issueNum, rejectedUrls, prefSeries, false, extraMeta);
-    if (olResult && olResult.coverUrl) {
-      return {
+    if (directCandidates.length > 0) {
+      directCandidates.sort((a, b) => scoreCandidate(b, title, issueNum, prefSeries, extraMeta) - scoreCandidate(a, title, issueNum, prefSeries, extraMeta));
+      const best = directCandidates[0];
+      const resObj = {
         found: true,
-        coverUrl: olResult.coverUrl,
-        source: olResult.source,
-        year: olResult.year,
-        title: olResult.title
+        coverUrl: best.coverUrl,
+        source: best.source,
+        year: best.year,
+        title: best.title,
+        candidates: directCandidates
       };
+      if (rejectedUrls.length === 0) setClientCache(cacheKey, resObj);
+      return resObj;
     }
   } catch (err) {
-    console.warn('OpenLibrary client fetch error:', err);
+    console.warn('Client fallback error:', err);
   }
 
   return { found: false, message: 'Nenhuma capa encontrada.' };
+}
+
+export async function searchGoogleBooksClient(title, issueNum, rejectedUrls = [], returnAll = false) {
+  const cleanTitle = String(title).trim();
+  try {
+    const controller = new AbortController();
+    const tid = setTimeout(() => controller.abort(), 2500);
+    const resp = await fetch(`https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(cleanTitle + ' quadrinhos')}&maxResults=6`, {
+      signal: controller.signal
+    });
+    clearTimeout(tid);
+    if (!resp.ok) return returnAll ? [] : null;
+    const data = await resp.json();
+    const list = [];
+    for (const item of (data?.items || [])) {
+      const info = item.volumeInfo || {};
+      let cover = info.imageLinks?.thumbnail || info.imageLinks?.smallThumbnail || '';
+      if (!cover) continue;
+      cover = cover.replace('http://', 'https://');
+      if (rejectedUrls.includes(cover)) continue;
+      if (!matchIssueNumber(info.title || cleanTitle, cleanTitle, issueNum)) continue;
+      const yr = info.publishedDate ? parseInt(info.publishedDate.substring(0, 4), 10) : 2018;
+      list.push({
+        title: info.title || cleanTitle,
+        coverUrl: cover,
+        year: isNaN(yr) ? 2018 : yr,
+        source: 'Google Books'
+      });
+    }
+    return returnAll ? list : (list[0] || null);
+  } catch {
+    return returnAll ? [] : null;
+  }
 }
 
 export async function searchFandomClient(title, issueNum, publisher, rejectedUrls = [], prefSeries = null, returnAll = false, extraMeta = {}) {
   const cleanTitle = String(title).trim();
   const engTitle = await resolveEnglishTitle(cleanTitle);
   const issueStr = String(issueNum);
-  const wikis = getRelevantWikis(cleanTitle, publisher, extraMeta.mainHero);
+  const wikis = getRelevantWikis(cleanTitle, publisher, extraMeta.mainHero).slice(0, 2);
 
-  // Variações abrangentes de títulos (com e sem artigos 'The', 'A', 'An', 'O', 'Os', etc.)
   const titleVariants = new Set();
   [engTitle, cleanTitle].forEach(t => {
     if (!t) return;
@@ -656,107 +708,97 @@ export async function searchFandomClient(title, issueNum, publisher, rejectedUrl
     if (withoutArticle) titleVariants.add(withoutArticle);
   });
 
-  const allCandidates = [];
-  const seenUrls = new Set();
-
-  for (const wiki of wikis) {
+  const queryWiki = async (wiki) => {
     const wikiLabel = getWikiLabel(wiki);
-
-    // Passo A: Consultar diretamente títulos de volumes (Titles API) para todas as variações
     const directTitles = [];
     for (const tv of titleVariants) {
-      for (let v = 10; v >= 1; v--) {
+      for (let v = 8; v >= 1; v--) {
         directTitles.push(`${tv.replace(/\s+/g, '_')}_Vol_${v}_${issueStr}`);
       }
-      if (issueStr === '1') {
-        directTitles.push(tv.replace(/\s+/g, '_'));
-      }
+      if (issueStr === '1') directTitles.push(tv.replace(/\s+/g, '_'));
       if (extraMeta.issueTitle) {
         directTitles.push(`${tv.replace(/\s+/g, '_')}_${extraMeta.issueTitle.replace(/\s+/g, '_')}`);
       }
     }
 
-    try {
-      const titlesUrl = `https://${wiki}.fandom.com/api.php?action=query&format=json&titles=${encodeURIComponent(directTitles.slice(0, 50).join('|'))}&prop=pageimages|info&piprop=original|thumbnail&pithumbsize=600&origin=*`;
-      const titlesResp = await fetch(titlesUrl);
-      if (titlesResp.ok) {
-        const titlesData = await titlesResp.json();
-        if (titlesData.query?.pages) {
-          const pages = Object.values(titlesData.query.pages).filter(p => !p.missing);
-          for (const p of pages) {
-            const url = p.original?.source || p.thumbnail?.source;
-            if (!url || rejectedUrls.includes(url) || seenUrls.has(url)) continue;
-            if (!matchIssueNumber(p.title, cleanTitle, issueNum)) continue;
-
-            const volMatch = p.title.match(/\bVol(?:ume|\.)?\s*(\d+)\b/i);
-            const vol = volMatch ? parseInt(volMatch[1], 10) : 1;
-            const cbYearMatch = url.match(/[?&]cb=(20[0-2][0-9]|19[5-9][0-9])/);
-            const yr = cbYearMatch ? parseInt(cbYearMatch[1], 10) : 2020;
-
-            seenUrls.add(url);
-            allCandidates.push({
-              title: p.title,
-              coverUrl: url,
-              year: yr,
-              volume: vol,
-              source: wikiLabel
-            });
-          }
-        }
-      }
-    } catch {}
-
-    // Passo B: Generator search para todas as variações
-    const queries = [];
-    for (const tv of titleVariants) {
-      if (extraMeta.issueTitle) {
-        queries.push(`${tv} ${extraMeta.issueTitle}`);
-      }
-      if (extraMeta.mainHero && !tv.toLowerCase().includes(extraMeta.mainHero.toLowerCase())) {
-        queries.push(`${extraMeta.mainHero} ${tv} ${issueStr}`);
-      }
-      queries.push(`${tv} ${issueStr}`);
-      if (issueStr === '1') {
-        queries.push(tv);
-      }
-    }
-
-    for (const q of queries) {
+    const directReq = (async () => {
       try {
-        const fandomUrl = `https://${wiki}.fandom.com/api.php?action=query&format=json&generator=search&gsrsearch=${encodeURIComponent(q)}&gsrlimit=12&prop=pageimages|extracts|info&piprop=original|thumbnail&pithumbsize=600&origin=*`;
-        const fResp = await fetch(fandomUrl);
-        if (fResp.ok) {
-          const fData = await fResp.json();
-          if (fData.query?.pages) {
-            const pages = Object.values(fData.query.pages);
-            for (const p of pages) {
-              const url = p.original?.source || p.thumbnail?.source;
-              if (!url || rejectedUrls.includes(url) || seenUrls.has(url)) continue;
-              if (!matchIssueNumber(p.title, cleanTitle, issueNum)) continue;
-
-              const volMatch = p.title.match(/\bVol(?:ume|\.)?\s*(\d+)\b/i);
-              const vol = volMatch ? parseInt(volMatch[1], 10) : 1;
-              const cbYearMatch = url.match(/[?&]cb=(20[0-2][0-9]|19[5-9][0-9])/);
-              const textYearMatch = (p.title + ' ' + (p.extract || '')).match(/\b(20[0-2][0-9]|19[5-9][0-9])\b/);
-              const yr = cbYearMatch ? parseInt(cbYearMatch[1], 10) : (textYearMatch ? parseInt(textYearMatch[1], 10) : 2015);
-
-              seenUrls.add(url);
-              allCandidates.push({
-                title: p.title,
-                coverUrl: url,
-                year: yr,
-                volume: vol,
-                source: wikiLabel
-              });
-            }
-          }
+        const controller = new AbortController();
+        const tid = setTimeout(() => controller.abort(), 2500);
+        const titlesUrl = `https://${wiki}.fandom.com/api.php?action=query&format=json&titles=${encodeURIComponent(directTitles.slice(0, 45).join('|'))}&prop=pageimages|info&piprop=original|thumbnail&pithumbsize=600&origin=*`;
+        const titlesResp = await fetch(titlesUrl, { signal: controller.signal });
+        clearTimeout(tid);
+        if (!titlesResp.ok) return [];
+        const titlesData = await titlesResp.json();
+        const list = [];
+        for (const p of Object.values(titlesData.query?.pages || {}).filter(x => !x.missing)) {
+          const url = p.original?.source || p.thumbnail?.source;
+          if (!url || !matchIssueNumber(p.title, cleanTitle, issueNum)) continue;
+          const volMatch = p.title.match(/\bVol(?:ume|\.)?\s*(\d+)\b/i);
+          const vol = volMatch ? parseInt(volMatch[1], 10) : 1;
+          const cbYearMatch = url.match(/[?&]cb=(20[0-2][0-9]|19[5-9][0-9])/);
+          const yr = cbYearMatch ? parseInt(cbYearMatch[1], 10) : 2020;
+          list.push({ title: p.title, coverUrl: url, year: yr, volume: vol, source: wikiLabel });
         }
-      } catch {}
-    }
+        return list;
+      } catch {
+        return [];
+      }
+    })();
 
-    // Se já encontramos candidatos na wiki principal relevante e não precisamos de todos, encerra busca
-    if (allCandidates.length > 0 && !returnAll) {
-      break;
+    const mainTv = Array.from(titleVariants)[0] || cleanTitle;
+    const queries = Array.from(new Set([
+      extraMeta.issueTitle ? `${mainTv} ${extraMeta.issueTitle}` : null,
+      `${mainTv} ${issueStr}`,
+      issueStr === '1' ? mainTv : null
+    ].filter(Boolean))).slice(0, 2);
+
+    const searchReqs = queries.map(async (q) => {
+      try {
+        const controller = new AbortController();
+        const tid = setTimeout(() => controller.abort(), 2500);
+        const fandomUrl = `https://${wiki}.fandom.com/api.php?action=query&format=json&generator=search&gsrsearch=${encodeURIComponent(q)}&gsrlimit=10&prop=pageimages|extracts|info&piprop=original|thumbnail&pithumbsize=600&origin=*`;
+        const fResp = await fetch(fandomUrl, { signal: controller.signal });
+        clearTimeout(tid);
+        if (!fResp.ok) return [];
+        const fData = await fResp.json();
+        const list = [];
+        for (const p of Object.values(fData.query?.pages || {})) {
+          const url = p.original?.source || p.thumbnail?.source;
+          if (!url || !matchIssueNumber(p.title, cleanTitle, issueNum)) continue;
+          const volMatch = p.title.match(/\bVol(?:ume|\.)?\s*(\d+)\b/i);
+          const vol = volMatch ? parseInt(volMatch[1], 10) : 1;
+          const cbYearMatch = url.match(/[?&]cb=(20[0-2][0-9]|19[5-9][0-9])/);
+          const textYearMatch = (p.title + ' ' + (p.extract || '')).match(/\b(20[0-2][0-9]|19[5-9][0-9])\b/);
+          const yr = cbYearMatch ? parseInt(cbYearMatch[1], 10) : (textYearMatch ? parseInt(textYearMatch[1], 10) : 2015);
+          list.push({ title: p.title, coverUrl: url, year: yr, volume: vol, source: wikiLabel });
+        }
+        return list;
+      } catch {
+        return [];
+      }
+    });
+
+    const settled = await Promise.allSettled([directReq, ...searchReqs]);
+    const wikiItems = [];
+    for (const s of settled) {
+      if (s.status === 'fulfilled') wikiItems.push(...s.value);
+    }
+    return wikiItems;
+  };
+
+  const wikiResults = await Promise.allSettled(wikis.map(queryWiki));
+  const allCandidates = [];
+  const seenUrls = new Set();
+
+  for (const wr of wikiResults) {
+    if (wr.status === 'fulfilled') {
+      for (const cand of wr.value) {
+        if (!rejectedUrls.includes(cand.coverUrl) && !seenUrls.has(cand.coverUrl)) {
+          seenUrls.add(cand.coverUrl);
+          allCandidates.push(cand);
+        }
+      }
     }
   }
 
@@ -845,73 +887,83 @@ export async function searchAllIssueCovers(comic, issueNum, rejectedUrls = []) {
   const issueTitle = comic.issueTitles?.[issueNum] || '';
   const startYear = comic.startYear || '';
 
+  const cacheKey = `all|${title}|${issue}|${publisher}|${brazilPublisher}`;
+  if (rejectedUrls.length === 0) {
+    const cached = getClientCache(cacheKey);
+    if (cached) return cached;
+  }
+
   const extraMeta = { mainHero, brazilPublisher, issueTitle, startYear };
   const extraParams = `&hero=${encodeURIComponent(mainHero)}&brazilPub=${encodeURIComponent(brazilPublisher)}&issueTitle=${encodeURIComponent(issueTitle)}&startYear=${encodeURIComponent(startYear)}`;
   const rejectedParam = rejectedUrls.length > 0 ? `&rejected=${encodeURIComponent(rejectedUrls.join(','))}` : '';
 
-  // Parâmetros da série confirmada para ordenar todas as ocorrências
   const prefSeries = comic.preferredSeries;
   const prefYearParam = prefSeries?.year ? `&prefYear=${encodeURIComponent(prefSeries.year)}` : '';
   const prefVolParam = prefSeries?.volume ? `&prefVol=${encodeURIComponent(prefSeries.volume)}` : '';
   const prefSrcParam = prefSeries?.source ? `&prefSource=${encodeURIComponent(prefSeries.source)}` : '';
   const prefParams = `${prefYearParam}${prefVolParam}${prefSrcParam}`;
 
-  // 1. Tentar endpoint com all=true (Vercel Serverless / Proxy Vite local)
+  // 1. Endpoint Serverless /api/scrape-cover?all=true (Panini + Bing Portrait + Fandom + GoogleBooks paralelos)
   try {
     const url = `/api/scrape-cover?title=${encodeURIComponent(title)}&issue=${encodeURIComponent(issue)}&publisher=${encodeURIComponent(publisher)}&all=true${rejectedParam}${prefParams}${extraParams}`;
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 6000);
+    const timeoutId = setTimeout(() => controller.abort(), 8000);
     const resp = await fetch(url, { signal: controller.signal });
     clearTimeout(timeoutId);
 
     if (resp.ok) {
       const data = await resp.json();
       if (data && data.candidates && data.candidates.length > 0) {
-        return {
+        const resObj = {
           found: true,
           candidates: data.candidates,
           coverUrl: data.coverUrl || data.candidates[0].coverUrl
         };
+        if (rejectedUrls.length === 0) setClientCache(cacheKey, resObj);
+        return resObj;
       }
     }
   } catch {
     // Prosseguir para fallback
   }
 
-  // 2. Tentar backend local porta 3001
-  try {
-    const backendUrl = `http://localhost:3001/api/scrape-cover?title=${encodeURIComponent(title)}&issue=${encodeURIComponent(issue)}&publisher=${encodeURIComponent(publisher)}&all=true${rejectedParam}${prefParams}${extraParams}`;
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 4000);
-    const resp = await fetch(backendUrl, { signal: controller.signal });
-    clearTimeout(timeoutId);
+  // 2. Backend local porta 3001 (somente em localhost)
+  const isLocalHost = typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
+  if (isLocalHost) {
+    try {
+      const backendUrl = `http://localhost:3001/api/scrape-cover?title=${encodeURIComponent(title)}&issue=${encodeURIComponent(issue)}&publisher=${encodeURIComponent(publisher)}&all=true${rejectedParam}${prefParams}${extraParams}`;
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 4000);
+      const resp = await fetch(backendUrl, { signal: controller.signal });
+      clearTimeout(timeoutId);
 
-    if (resp.ok) {
-      const data = await resp.json();
-      if (data && data.candidates && data.candidates.length > 0) {
-        return {
-          found: true,
-          candidates: data.candidates,
-          coverUrl: data.coverUrl || data.candidates[0].coverUrl
-        };
+      if (resp.ok) {
+        const data = await resp.json();
+        if (data && data.candidates && data.candidates.length > 0) {
+          return {
+            found: true,
+            candidates: data.candidates,
+            coverUrl: data.coverUrl || data.candidates[0].coverUrl
+          };
+        }
       }
+    } catch {
+      // Prosseguir para fallback no cliente
     }
-  } catch {
-    // Prosseguir para fallback no cliente
   }
 
-  // 3. Fallback no cliente: Combinar Panini Client-Side, Fandom Multi-Wiki e OpenLibrary
+  // 3. Fallback rápido no cliente: Fandom Top 2 + Google Books + OpenLibrary (sem allorigins.win)
   try {
-    const [paniniCandidates, fandomCandidates, olCandidates] = await Promise.all([
-      searchPaniniClientSide(title, issueNum, rejectedUrls, true, prefSeries).catch(() => []),
+    const [fandomCandidates, gbCandidates, olCandidates] = await Promise.all([
       searchFandomClient(title, issueNum, publisher, rejectedUrls, prefSeries, true, extraMeta).catch(() => []),
+      searchGoogleBooksClient(title, issueNum, rejectedUrls, true).catch(() => []),
       searchOpenLibraryClient(title, issueNum, rejectedUrls, prefSeries, true, extraMeta).catch(() => [])
     ]);
 
     const seenUrls = new Set();
     const combined = [];
 
-    for (const item of [...(paniniCandidates || []), ...(fandomCandidates || []), ...(olCandidates || [])]) {
+    for (const item of [...(fandomCandidates || []), ...(gbCandidates || []), ...(olCandidates || [])]) {
       if (item && item.coverUrl && !seenUrls.has(item.coverUrl) && !rejectedUrls.includes(item.coverUrl)) {
         seenUrls.add(item.coverUrl);
         combined.push(item);
@@ -921,11 +973,13 @@ export async function searchAllIssueCovers(comic, issueNum, rejectedUrls = []) {
     combined.sort((a, b) => scoreCandidate(b, title, issueNum, prefSeries, extraMeta) - scoreCandidate(a, title, issueNum, prefSeries, extraMeta));
 
     if (combined.length > 0) {
-      return {
+      const resObj = {
         found: true,
         candidates: combined,
         coverUrl: combined[0].coverUrl
       };
+      if (rejectedUrls.length === 0) setClientCache(cacheKey, resObj);
+      return resObj;
     }
   } catch (err) {
     console.warn('Client fallback search error:', err);

@@ -30,6 +30,7 @@ import {
   isKeepLoggedIn
 } from '../firebase';
 import { APP_NAME, APP_VERSION } from '../version';
+import AppLogo from './AppLogo';
 
 export default function AuthScreen({ onGuestLogin }) {
   // Modos: 'login' | 'register' | 'forgot'
@@ -240,8 +241,8 @@ export default function AuthScreen({ onGuestLogin }) {
       <div className="w-full max-w-md z-10 space-y-6">
         {/* Marca & Logo */}
         <div className="text-center space-y-2">
-          <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-gradient-to-tr from-amber-500 to-amber-300 text-slate-950 shadow-xl shadow-amber-500/20 mb-1">
-            <BookOpen className="w-8 h-8 text-slate-950" />
+          <div className="inline-flex items-center justify-center mb-1">
+            <AppLogo size="lg" showGlow={true} />
           </div>
           <div className="flex items-center justify-center gap-2">
             <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-white">

@@ -7,7 +7,7 @@
  * - Intervalo de Edições (ex: "edições 01 até 09" -> [1, 2, 3, 4, 5, 6, 7, 8, 9])
  */
 
-export const PUBLISHERS_LIST = ['Marvel', 'DC', 'Panini', 'Vertigo', 'Image', 'Disney', 'Mangá'];
+export const PUBLISHERS_LIST = ['Marvel', 'DC', 'Panini', 'Vertigo', 'Crossover', 'Image', 'Disney', 'Mangá'];
 export const COMIC_TYPES_LIST = ['Mensal', 'Minissérie', 'Especial', 'Coleção', 'Livro'];
 
 /**
@@ -55,7 +55,9 @@ export function parseVoiceComicCommand(rawText) {
 
   // 1. Detectar Editora
   let publisher = 'Marvel';
-  if (/\b(?:da\s+|do\s+|de\s+)?dc\b/i.test(workingText)) {
+  if (/\b(?:da\s+|do\s+|de\s+)?crossover\b/i.test(workingText)) {
+    publisher = 'Crossover';
+  } else if (/\b(?:da\s+|do\s+|de\s+)?dc\b/i.test(workingText)) {
     publisher = 'DC';
   } else if (/\b(?:da\s+|do\s+|de\s+)?panini\b/i.test(workingText)) {
     publisher = 'Panini';
@@ -152,7 +154,7 @@ export function parseVoiceComicCommand(rawText) {
   cleaned = cleaned.replace(/^(?:eu\s+)?(?:tenho|gostaria de|quero|cadastrar|adicionar|incluir|novo|nova)\s*(?:a|o|um|uma)?\s*(?:hq|gibi|revista|quadrinho|cole[çc][aã]o)?\s*(?:do|da|de)?\s*/i, ' ');
 
   // Remove palavras de editora
-  cleaned = cleaned.replace(/\b(?:da|do|de)?\s*(?:marvel|dc|panini|vertigo|image|disney|mang[aá])\b/gi, ' ');
+  cleaned = cleaned.replace(/\b(?:da|do|de)?\s*(?:marvel|dc|panini|vertigo|crossover|image|disney|mang[aá])\b/gi, ' ');
 
   // Remove palavras de tipo
   cleaned = cleaned.replace(/\b(?:mensal|miniss[eé]rie|especial|cole[çc][aã]o|livro|encadernado)\b/gi, ' ');

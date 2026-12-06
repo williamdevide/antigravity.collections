@@ -11,19 +11,23 @@ import {
   BookOpen, 
   ChevronRight,
   HardDrive,
-  Cloud
+  Cloud,
+  Database
 } from 'lucide-react';
 import { APP_NAME, APP_VERSION } from '../version';
+import AppLogo from './AppLogo';
 
 export default function DrawerMenu({ 
   isOpen, 
   onClose, 
   currentUser, 
   coverStats, 
+  missingMetadataCount = 0,
   onOpenProfile, 
   onOpenSettings, 
   onOpenVoice, 
   onOpenCoverSearch, 
+  onOpenMissingData,
   onLogout 
 }) {
   if (!isOpen) return null;
@@ -52,9 +56,7 @@ export default function DrawerMenu({
           {/* Header com Logo e Botão Fechar */}
           <div className="flex items-center justify-between border-b border-slate-800/80 pb-4">
             <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-amber-400">
-                <BookOpen className="w-4 h-4" />
-              </div>
+              <AppLogo size="sm" />
               <div>
                 <h3 className="text-sm font-black text-white">{APP_NAME}</h3>
                 <span className="text-[10px] text-amber-400 font-mono">v{APP_VERSION}</span>
@@ -169,10 +171,35 @@ export default function DrawerMenu({
                       {coverStats?.percentage || 0}%
                     </span>
                   </div>
-                  <span className="text-[10px] text-slate-400 block">Robô Panini em 2º plano</span>
+                  <span className="text-[10px] text-slate-400 block">Robô de capas em 2º plano</span>
                 </div>
               </div>
               <ChevronRight className="w-4 h-4 text-slate-500 group-hover:text-emerald-400 transition" />
+            </button>
+
+            {/* 5. Completar Dados Faltantes */}
+            <button
+              type="button"
+              onClick={() => { onClose(); onOpenMissingData?.(); }}
+              className="w-full flex items-center justify-between p-3 rounded-xl bg-slate-900/50 hover:bg-slate-800 border border-slate-800/60 text-slate-200 transition group active:scale-98 text-left"
+            >
+              <div className="flex items-center gap-3">
+                <div className="w-8 h-8 rounded-lg bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400 group-hover:bg-indigo-500/20 transition">
+                  <Database className="w-4 h-4" />
+                </div>
+                <div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-xs font-bold text-white">Completar Faltantes</span>
+                    {missingMetadataCount > 0 && (
+                      <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
+                        {missingMetadataCount} HQ{missingMetadataCount > 1 ? 's' : ''}
+                      </span>
+                    )}
+                  </div>
+                  <span className="text-[10px] text-slate-400 block">Buscar só campos vazios e sinopses</span>
+                </div>
+              </div>
+              <ChevronRight className="w-4 h-4 text-slate-500 group-hover:text-indigo-400 transition" />
             </button>
           </nav>
         </div>

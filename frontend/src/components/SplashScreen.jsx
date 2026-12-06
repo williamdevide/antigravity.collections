@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { BookOpen, Sparkles, Cloud, Database } from 'lucide-react';
 import { APP_NAME, APP_VERSION } from '../version';
+import AppLogo from './AppLogo';
 
 export default function SplashScreen({ 
   progress = 0, 
@@ -37,14 +38,14 @@ export default function SplashScreen({
 
       {/* Container Central */}
       <div className="flex flex-col items-center text-center max-w-xs w-full space-y-6 relative z-10">
-        {/* Logotipo com Efeito Glow */}
+        {/* Logotipo Oficial Neo-Pop com Efeito Glow */}
         <div className="relative">
-          <div className="w-20 h-20 rounded-3xl bg-gradient-to-tr from-amber-500 via-amber-400 to-amber-300 text-slate-950 flex items-center justify-center shadow-2xl shadow-amber-500/30 transform hover:scale-105 transition-transform duration-300">
-            <BookOpen className="w-10 h-10 text-slate-950 stroke-[2.2]" />
+          <div className="transform hover:scale-105 transition-transform duration-300">
+            <AppLogo size="xl" showGlow={true} />
           </div>
           <span className="absolute -top-1 -right-1 flex h-4 w-4">
             <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75"></span>
-            <span className="relative inline-flex rounded-full h-4 w-4 bg-amber-500"></span>
+            <span className="relative inline-flex rounded-full h-4 w-4 bg-amber-500 border border-slate-950"></span>
           </span>
         </div>
 

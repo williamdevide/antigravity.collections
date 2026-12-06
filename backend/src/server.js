@@ -5,7 +5,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import fs from 'fs';
 import https from 'https';
-import { exec } from 'child_process';
+import scrapeCoverHandler from '../../api/scrape-cover.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -820,131 +820,10 @@ function searchOpenLibrary(title, issueNum, rejectedUrls = [], returnAll = false
 
 /**
  * Endpoint de Scraping / Busca de Capas de Quadrinhos
- * Busca preferencialmente na Panini / Web com ordenação estrita do mais recente para trás
- * e suporte a fallback progressivo caso uma capa tenha sido rejeitada
+ * Delega para o motor paralelo de alta velocidade (Panini + Bing Retrato + Fandom Top 2 + Google Books)
  */
 app.get('/api/scrape-cover', async (req, res) => {
-  const { title, issue, publisher, rejected, prefYear, prefVol, prefSource, hero, brazilPub, issueTitle, startYear } = req.query;
-  if (!title) {
-    return res.status(400).json({ found: false, message: 'Parâmetro "title" é obrigatório.' });
-  }
-
-  const issueNum = issue || '1';
-  const cleanTitle = String(title).trim();
-  const returnAll = req.query.all === 'true' || req.query.all === '1';
-  const extraMeta = { hero, brazilPub, issueTitle, startYear };
-
-  // Parâmetros de série preferencial confirmada
-  const parsedPrefYear = prefYear ? parseInt(prefYear, 10) : null;
-  const parsedPrefVol = prefVol ? parseInt(prefVol, 10) : null;
-  const parsedPrefSource = prefSource ? String(prefSource).trim().toLowerCase() : null;
-
-  // Lista de URLs já rejeitadas pelo usuário para este fascículo
-  const rejectedUrls = rejected 
-    ? String(rejected).split(',').map(u => decodeURIComponent(u.trim())).filter(Boolean)
-    : [];
-
-  try {
-    if (returnAll) {
-      // Coleta todas as ocorrências encontradas em todas as fontes (Panini + Fandom Multi-Wiki + OpenLibrary)
-      const [paniniList, fandomList, olList] = await Promise.all([
-        searchPaniniBrasil(cleanTitle, issueNum, rejectedUrls, true, parsedPrefYear),
-        searchFandom(cleanTitle, issueNum, publisher, rejectedUrls, true, parsedPrefYear, parsedPrefVol, extraMeta),
-        searchOpenLibrary(cleanTitle, issueNum, rejectedUrls, true, { year: parsedPrefYear, volume: parsedPrefVol, source: parsedPrefSource }, extraMeta)
-      ]);
-
-      const seenUrls = new Set();
-      const combined = [];
-
-      for (const item of [...(paniniList || []), ...(fandomList || []), ...(olList || [])]) {
-        if (item && item.coverUrl && !seenUrls.has(item.coverUrl) && !rejectedUrls.includes(item.coverUrl)) {
-          seenUrls.add(item.coverUrl);
-          combined.push(item);
-        }
-      }
-
-      combined.sort((a, b) => scoreCandidate(b, cleanTitle, issueNum, { year: parsedPrefYear, volume: parsedPrefVol, source: parsedPrefSource }, extraMeta) - scoreCandidate(a, cleanTitle, issueNum, { year: parsedPrefYear, volume: parsedPrefVol, source: parsedPrefSource }, extraMeta));
-
-      return res.json({
-        found: combined.length > 0,
-        coverUrl: combined[0]?.coverUrl || null,
-        source: combined[0]?.source || null,
-        year: combined[0]?.year || null,
-        title: combined[0]?.title || null,
-        candidates: combined
-      });
-    }
-
-    // Se o usuário confirmou previamente uma série do Fandom, busca no Fandom primeiro
-    if (parsedPrefSource && parsedPrefSource.includes('fandom')) {
-      const fandomResult = await searchFandom(cleanTitle, issueNum, publisher, rejectedUrls, false, parsedPrefYear, parsedPrefVol, extraMeta);
-      if (fandomResult) {
-        return res.json({
-          found: true,
-          coverUrl: fandomResult.coverUrl,
-          source: fandomResult.source,
-          year: fandomResult.year,
-          title: fandomResult.title,
-          candidates: [fandomResult]
-        });
-      }
-
-      const paniniResult = await searchPaniniBrasil(cleanTitle, issueNum, rejectedUrls, false, parsedPrefYear);
-      if (paniniResult) {
-        return res.json({
-          found: true,
-          coverUrl: paniniResult.coverUrl,
-          source: paniniResult.source,
-          year: paniniResult.year,
-          title: paniniResult.title,
-          candidates: [paniniResult]
-        });
-      }
-    } else {
-      // 1. Tentar forçar a busca a todo custo no site oficial da Panini Brasil (panini.com.br)
-      const paniniResult = await searchPaniniBrasil(cleanTitle, issueNum, rejectedUrls, false, parsedPrefYear);
-      if (paniniResult) {
-        return res.json({
-          found: true,
-          coverUrl: paniniResult.coverUrl,
-          source: paniniResult.source,
-          year: paniniResult.year,
-          title: paniniResult.title,
-          candidates: [paniniResult]
-        });
-      }
-
-      // 2. Se não encontrar na Panini ou se foi rejeitada, buscar no Fandom (Multi-Wiki inteligente)
-      const fandomResult = await searchFandom(cleanTitle, issueNum, publisher, rejectedUrls, false, parsedPrefYear, parsedPrefVol, extraMeta);
-      if (fandomResult) {
-        return res.json({
-          found: true,
-          coverUrl: fandomResult.coverUrl,
-          source: fandomResult.source,
-          year: fandomResult.year,
-          title: fandomResult.title,
-          candidates: [fandomResult]
-        });
-      }
-    }
-
-    // 3. Fallback para OpenLibrary com busca combinada
-    const olResult = await searchOpenLibrary(cleanTitle, issueNum, rejectedUrls, false, { year: parsedPrefYear, volume: parsedPrefVol, source: parsedPrefSource }, extraMeta);
-    if (olResult) {
-      return res.json({
-        found: true,
-        coverUrl: olResult.coverUrl,
-        source: olResult.source,
-        year: olResult.year,
-        title: olResult.title,
-        candidates: [olResult]
-      });
-    }
-
-    return res.json({ found: false, message: 'Nenhuma capa encontrada para esta edição.', candidates: [] });
-  } catch (error) {
-    res.status(500).json({ found: false, error: error.message });
-  }
+  return scrapeCoverHandler(req, res);
 });
 
 app.listen(PORT, () => {

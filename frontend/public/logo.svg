@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <linearGradient id="hqBgGrad" x1="12" y1="8" x2="116" y2="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0F172A" />
+      <stop offset="60%" stop-color="#1E1B4B" />
+      <stop offset="100%" stop-color="#090D16" />
+    </linearGradient>
+    <linearGradient id="hqGoldGrad" x1="16" y1="16" x2="112" y2="112" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FDE047" />
+      <stop offset="50%" stop-color="#F59E0B" />
+      <stop offset="100%" stop-color="#EA580C" />
+    </linearGradient>
+    <linearGradient id="hqRedSlash" x1="20" y1="24" x2="108" y2="96" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F43F5E" />
+      <stop offset="100%" stop-color="#BE123C" />
+    </linearGradient>
+    <linearGradient id="hqCyanNeon" x1="24" y1="90" x2="106" y2="30" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#22D3EE" />
+      <stop offset="100%" stop-color="#3B82F6" />
+    </linearGradient>
+  </defs>
+
+  <!-- Escudo externo estilizado -->
+  <rect x="6" y="6" width="116" height="116" rx="28" fill="url(#hqBgGrad)" stroke="url(#hqGoldGrad)" stroke-width="4.5" />
+
+  <!-- Textura de velocidade / leque pop ao fundo -->
+  <path d="M18 96 L46 20 L62 20 L34 96 Z" fill="url(#hqRedSlash)" opacity="0.22" />
+  <path d="M68 106 L98 22 L110 22 L80 106 Z" fill="url(#hqCyanNeon)" opacity="0.18" />
+
+  <!-- Gibi Aberto em Leque (Páginas Estilizadas) -->
+  <path d="M22 34 C38 28 54 31 64 40 L64 98 C52 90 36 88 22 93 Z" fill="#1E293B" stroke="url(#hqCyanNeon)" stroke-width="3" stroke-linejoin="round" />
+  <path d="M106 34 C90 28 74 31 64 40 L64 98 C76 90 92 88 106 93 Z" fill="#0F172A" stroke="url(#hqGoldGrad)" stroke-width="3" stroke-linejoin="round" />
+
+  <!-- Lombada luminosa central -->
+  <line x1="64" y1="40" x2="64" y2="98" stroke="#FDE047" stroke-width="3" stroke-linecap="round" />
+
+  <!-- Linhas de dobra das páginas (efeito revista em leque) -->
+  <path d="M27 38 L27 88" stroke="#38BDF8" stroke-width="2" stroke-linecap="round" opacity="0.55" />
+  <path d="M101 38 L101 88" stroke="#FBBF24" stroke-width="2" stroke-linecap="round" opacity="0.55" />
+
+  <!-- Faixa diagonal heroica -->
+  <path d="M20 74 L108 54 L108 72 L20 92 Z" fill="url(#hqRedSlash)" opacity="0.92" />
+
+  <!-- Monograma HQ com sombra sólida estilo quadrinhos -->
+  <text x="64" y="80" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-weight="900" font-size="40" letter-spacing="-2" fill="#090D16" transform="translate(3,3)">HQ</text>
+  <text x="64" y="80" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-weight="900" font-size="40" letter-spacing="-2" fill="url(#hqGoldGrad)" stroke="#FFFFFF" stroke-width="1.2">HQ</text>
+
+  <!-- Raio de ação Neo-Pop no canto superior direito -->
+  <path d="M98 14 L84 36 L94 36 L88 52 L106 28 L95 28 Z" fill="#FDE047" stroke="#090D16" stroke-width="2" stroke-linejoin="round" />
+</svg>

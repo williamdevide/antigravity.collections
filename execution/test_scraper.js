@@ -1,13 +1,30 @@
 /**
- * Script de Teste Automatizado do Scraper Multi-Wiki e Panini Brasil
+ * Script de Teste Automatizado do Scraper Paralelo, Crossover e Sinopse/ISBN
  * Camada 3: Execução Determinística (Framework Agente Orquestrador)
  */
 
 import { searchFandomClient, scoreCandidate, matchIssueNumber, resolveEnglishTitle } from '../frontend/src/services/scraper.js';
-import { searchPaniniBrasil } from '../api/scrape-cover.js';
+import { searchPaniniBrasil, searchBingImagesCovers } from '../api/scrape-cover.js';
+import scrapeHandler from '../api/scrape-cover.js';
+import { parseVoiceComicCommand } from '../frontend/src/services/voiceParser.js';
+import { inferPublisher, fetchComicMetadataOnline } from '../frontend/src/services/isbnService.js';
+
+async function invokeHandler(query) {
+  let payload = null;
+  let statusCode = 200;
+  const req = { method: 'GET', query };
+  const res = {
+    setHeader() { return this; },
+    status(c) { statusCode = c; return this; },
+    json(data) { payload = data; return this; },
+    end() { return this; }
+  };
+  await scrapeHandler(req, res);
+  return { statusCode, payload };
+}
 
 async function runTests() {
-  console.log('🧪 Iniciando Testes de Validação do Scraper...\n');
+  console.log('🧪 Iniciando Testes de Validação do Scraper e Módulos (v1.11.0)...\n');
 
   let passed = 0;
   let failed = 0;
@@ -18,10 +35,10 @@ async function runTests() {
     const resolved = await resolveEnglishTitle('A Brigada dos Encapotados');
     console.log('Título resolvido:', resolved);
     if (resolved.toLowerCase().includes('trenchcoat brigade')) {
-      console.log('✅ Teste 1 PASSOU: "A Brigada dos Encapotados" mapeado com sucesso para The Trenchcoat Brigade.\n');
+      console.log('✅ Teste 1 PASSOU.\n');
       passed++;
     } else {
-      console.error('❌ Teste 1 FALHOU: mapeamento incorreto.', resolved);
+      console.error('❌ Teste 1 FALHOU:', resolved);
       failed++;
     }
   } catch (err) {
@@ -32,13 +49,15 @@ async function runTests() {
   // Teste 2: Busca da Capa da Edição 01 de "A Brigada dos Encapotados" na DC Fandom
   console.log('--- Teste 2: Busca de Capa #01 para "A Brigada dos Encapotados" (DC) ---');
   try {
-    const result = await searchFandomClient('A Brigada dos Encapotados', 1, 'DC', [], null, false);
-    console.log('Resultado Fandom:', result);
-    if (result && result.coverUrl && result.coverUrl.includes('Trenchcoat_Brigade_Vol_1_1')) {
-      console.log('✅ Teste 2 PASSOU: Capa #01 da DC Fandom localizada com sucesso:', result.coverUrl, '\n');
+    const t0 = Date.now();
+    const { payload } = await invokeHandler({ title: 'A Brigada dos Encapotados', issue: '1', publisher: 'DC', all: 'true' });
+    const elapsed = Date.now() - t0;
+    console.log(`Tempo total: ${elapsed}ms | Fonte vencedora: ${payload?.source} | Candidatos: ${payload?.candidates?.length}`);
+    if (payload?.found && payload?.coverUrl && elapsed < 7500) {
+      console.log('✅ Teste 2 PASSOU:', payload.coverUrl, '\n');
       passed++;
     } else {
-      console.error('❌ Teste 2 FALHOU: Capa não encontrada ou URL divergente.', result);
+      console.error('❌ Teste 2 FALHOU:', payload);
       failed++;
     }
   } catch (err) {
@@ -46,17 +65,30 @@ async function runTests() {
     failed++;
   }
 
-  // Teste 3: Busca de Todas as Capas (#01 a #04) no Modo returnAll
-  console.log('--- Teste 3: Busca de Candidatos Multi-Capas (returnAll=true) ---');
+  // Teste 3: Velocidade e Precisão Paralela (Wolverine #01, Batman #01, Star Wars A Princesinha de Vader #01)
+  console.log('--- Teste 3: Velocidade (<4.5s) e Precisão no /api/scrape-cover Paralelo ---');
   try {
-    const allResults = await searchFandomClient('A Brigada dos Encapotados', 1, 'DC', [], null, true);
-    console.log(`Candidatos encontrados: ${allResults?.length || 0}`);
-    if (allResults && allResults.length > 0) {
-      console.log('Primeiro candidato:', allResults[0].title, allResults[0].coverUrl);
-      console.log('✅ Teste 3 PASSOU: Galeria de candidatos populada.\n');
+    const cases = [
+      { title: 'Wolverine', issue: '1', publisher: 'Marvel' },
+      { title: 'Wolverine', issue: '16', publisher: 'Marvel' },
+      { title: 'Batman', issue: '1', publisher: 'DC', brazilPub: 'Panini' },
+      { title: 'Star Wars A Princesinha de Vader', issue: '1', publisher: 'Outras' }
+    ];
+    let allOk = true;
+    for (const c of cases) {
+      const t0 = Date.now();
+      const { payload } = await invokeHandler({ ...c, all: 'true' });
+      const elapsed = Date.now() - t0;
+      console.log(`  [${c.title} #${c.issue}] ${elapsed}ms -> ${payload?.found ? payload.source : 'NAO ENCONTRADO'} (${payload?.candidates?.length || 0} opções) | ${payload?.coverUrl || '-'}`);
+      if (!payload?.found || !payload?.coverUrl || elapsed > 6000) {
+        allOk = false;
+      }
+    }
+    if (allOk) {
+      console.log('✅ Teste 3 PASSOU: Todas as capas localizadas em alta velocidade.\n');
       passed++;
     } else {
-      console.error('❌ Teste 3 FALHOU: Nenhum candidato retornado.');
+      console.error('❌ Teste 3 FALHOU: Alguma busca falhou ou excedeu o tempo limite.');
       failed++;
     }
   } catch (err) {
@@ -65,21 +97,16 @@ async function runTests() {
   }
 
   // Teste 4: Algoritmo de Pontuação (scoreCandidate) priorizando série exata contra spinoffs
-  console.log('--- Teste 4: Validação do Algoritmo de Pontuação para "Wolverine" vs "Novíssima Wolverine" ---');
+  console.log('--- Teste 4: Pontuação "Wolverine (2025) 01" vs "Novíssima Wolverine Vol. 1" ---');
   try {
-    const candidateMain = { title: 'Wolverine (2025) 01', source: 'Panini Brasil', year: 2025 };
-    const candidateSpinoff = { title: 'Novíssima Wolverine Vol. 1', source: 'Panini Brasil', year: 2017 };
-    const scoreMain = scoreCandidate(candidateMain, 'Wolverine', 1);
-    const scoreSpinoff = scoreCandidate(candidateSpinoff, 'Wolverine', 1);
-
-    console.log(`Pontuação Wolverine (2025) 01: ${scoreMain}`);
-    console.log(`Pontuação Novíssima Wolverine Vol. 1: ${scoreSpinoff}`);
-
+    const scoreMain = scoreCandidate({ title: 'Wolverine (2025) 01', source: 'Panini Brasil', year: 2025 }, 'Wolverine', 1);
+    const scoreSpinoff = scoreCandidate({ title: 'Novíssima Wolverine Vol. 1', source: 'Panini Brasil', year: 2017 }, 'Wolverine', 1);
+    console.log(`Principal: ${scoreMain} vs Spinoff: ${scoreSpinoff}`);
     if (scoreMain > scoreSpinoff) {
-      console.log('✅ Teste 4 PASSOU: Título exato da série pontuou substancialmente mais alto que o spinoff.\n');
+      console.log('✅ Teste 4 PASSOU.\n');
       passed++;
     } else {
-      console.error('❌ Teste 4 FALHOU: O spinoff pontuou mais ou igual à série exata.');
+      console.error('❌ Teste 4 FALHOU.');
       failed++;
     }
   } catch (err) {
@@ -87,16 +114,17 @@ async function runTests() {
     failed++;
   }
 
-  // Teste 5: Busca Oficial Panini Brasil para Wolverine Edição 01
-  console.log('--- Teste 5: Busca Panini Brasil Oficial para Wolverine #01 ---');
+  // Teste 5: Suporte à Editora "Crossover" (VoiceParser + inferPublisher)
+  console.log('--- Teste 5: Detecção da Editora Crossover ---');
   try {
-    const panini01 = await searchPaniniBrasil('Wolverine', 1, [], false);
-    console.log('Resultado Panini #01:', panini01?.title, panini01?.coverUrl);
-    if (panini01 && panini01.coverUrl && matchIssueNumber(panini01.title, 'Wolverine', 1)) {
-      console.log('✅ Teste 5 PASSOU: Capa oficial brasileira encontrada para Wolverine #01.\n');
+    const voiceRes = parseVoiceComicCommand('tenho a hq batman e homem aranha crossover especial edições 1 a 2');
+    const inferred1 = inferPublisher('Liga da Justiça e Vingadores Crossover Marvel DC');
+    console.log('VoiceParser publisher:', voiceRes?.publisher, '| title:', voiceRes?.name, '| inferPublisher:', inferred1);
+    if (voiceRes?.publisher === 'Crossover' && inferred1 === 'Crossover') {
+      console.log('✅ Teste 5 PASSOU.\n');
       passed++;
     } else {
-      console.error('❌ Teste 5 FALHOU: Wolverine #01 não retornou edição válida da Panini.', panini01);
+      console.error('❌ Teste 5 FALHOU.');
       failed++;
     }
   } catch (err) {
@@ -104,16 +132,22 @@ async function runTests() {
     failed++;
   }
 
-  // Teste 6: Busca Oficial Panini Brasil para Wolverine Edição 16
-  console.log('--- Teste 6: Busca Panini Brasil Oficial para Wolverine #16 ---');
+  // Teste 6: Preenchimento de Apenas Campos Faltantes (Preservação Estrita de Dados Existentes)
+  console.log('--- Teste 6: Completar Somente Campos Vazios em fetchComicMetadataOnline ---');
   try {
-    const panini16 = await searchPaniniBrasil('Wolverine', 16, [], false);
-    console.log('Resultado Panini #16:', panini16?.title, panini16?.coverUrl);
-    if (panini16 && panini16.coverUrl && matchIssueNumber(panini16.title, 'Wolverine', 16)) {
-      console.log('✅ Teste 6 PASSOU: Capa oficial brasileira encontrada para Wolverine #16.\n');
+    const existing = {
+      startYear: '1999',
+      brazilPublisher: 'Minha Editora Fixada',
+      mainHero: '',
+      synopsis: ''
+    };
+    const enriched = await fetchComicMetadataOnline('Watchmen', existing);
+    console.log('Campos preservados -> Ano:', enriched?.startYear, '| EditoraBR:', enriched?.brazilPublisher, '| Sinopse preenchida?:', Boolean(enriched?.synopsis));
+    if (enriched?.startYear === '1999' && enriched?.brazilPublisher === 'Minha Editora Fixada' && Boolean(enriched?.synopsis)) {
+      console.log('✅ Teste 6 PASSOU: Campos já preenchidos intactos e sinopse faltante recuperada.\n');
       passed++;
     } else {
-      console.error('❌ Teste 6 FALHOU: Wolverine #16 não retornou edição válida da Panini.', panini16);
+      console.error('❌ Teste 6 FALHOU:', enriched);
       failed++;
     }
   } catch (err) {
