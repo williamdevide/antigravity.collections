@@ -6,6 +6,8 @@ import fs from 'fs';
 import scrapeCoverHandler from '../../api/scrape-cover.js';
 import enrichComicHandler from '../../api/enrich-comic.js';
 import imageProxyHandler from '../../api/image-proxy.js';
+import billingCheckoutHandler from '../../api/billing/checkout.js';
+import billingWebhookHandler from '../../api/billing/webhook.js';
 import { applyCorsHeaders } from '../../api/_lib/security.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -41,6 +43,8 @@ app.get('/api/health', (_req, res) => {
 app.all('/api/scrape-cover', (req, res) => scrapeCoverHandler(req, res));
 app.all('/api/enrich-comic', (req, res) => enrichComicHandler(req, res));
 app.get('/api/image-proxy', (req, res) => imageProxyHandler(req, res));
+app.all('/api/billing/checkout', (req, res) => billingCheckoutHandler(req, res));
+app.all('/api/billing/webhook', (req, res) => billingWebhookHandler(req, res));
 
 app.listen(PORT, () => {
   console.log(`[Backend Local] HQ Collections API rodando na porta ${PORT}`);

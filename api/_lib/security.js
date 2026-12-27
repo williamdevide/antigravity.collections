@@ -141,7 +141,13 @@ export async function verifyFirebaseIdToken(token, projectId = DEFAULT_PROJECT_I
     verifier.update(`${parts[0]}.${parts[1]}`);
     verifier.end();
     const isValid = verifier.verify(cert, base64UrlDecode(parts[2]));
-    return isValid ? { uid: payload.sub, email: payload.email || null } : null;
+    return isValid
+      ? {
+          uid: payload.sub,
+          email: payload.email || null,
+          emailVerified: Boolean(payload.email_verified)
+        }
+      : null;
   } catch {
     return null;
   }
@@ -152,7 +158,7 @@ export async function verifyFirebaseIdToken(token, projectId = DEFAULT_PROJECT_I
  * - Valida token Bearer quando enviado (e exige em produção se REQUIRE_API_AUTH === 'true').
  * - Aplica rate limit mais generoso para autenticados e mais restrito para anônimos locais.
  */
-export async function guardApiRequest(req, res, { maxAuth = 90, maxAnon = 25, windowMs = 60_000 } = {}) {
+export async function guardApiRequest(req, res, { maxAuth = 90, maxAnon = 25, windowMs = 60_000, scope = 'default' } = {}) {
   const authHeader = req?.headers?.authorization || '';
   const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
   let user = null;
@@ -169,7 +175,7 @@ export async function guardApiRequest(req, res, { maxAuth = 90, maxAnon = 25, wi
     return { ok: false };
   }
 
-  const key = user ? `uid:${user.uid}` : `ip:${getClientIp(req)}`;
+  const key = user ? `${scope}:uid:${user.uid}` : `${scope}:ip:${getClientIp(req)}`;
   const limit = checkRateLimit(key, { maxRequests: user ? maxAuth : maxAnon, windowMs });
   res.setHeader('X-RateLimit-Remaining', String(limit.remaining));
 

@@ -1,0 +1,21 @@
+{
+  "name": "HQ Collections",
+  "short_name": "HQ Collections",
+  "description": "Gerenciador ágil de coleções de HQs, mangás e encadernados com capas automáticas e sincronização em nuvem.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#0F1117",
+  "theme_color": "#0F1117",
+  "lang": "pt-BR",
+  "categories": ["books", "entertainment", "lifestyle", "utilities"],
+  "icons": [
+    {
+      "src": "/logo.svg",
+      "sizes": "192x192 512x512",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

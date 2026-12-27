@@ -106,6 +106,12 @@ import BarcodeScannerModal from './components/BarcodeScannerModal';
 import MissingDataModal, { analyzeComicMissingData } from './components/MissingDataModal';
 import AboutView from './components/AboutView';
 import LegalModal from './components/LegalModal';
+import LandingPage from './components/LandingPage';
+import OnboardingWizard from './components/OnboardingWizard';
+import BuyMissingCard from './components/BuyMissingCard';
+import PlansModal from './components/PlansModal';
+import StatsFinanceModal from './components/StatsFinanceModal';
+import { usePwaInstall } from './hooks/usePwaInstall';
 
 export default function App() {
   const [comics, setComics] = useState([]);
@@ -314,6 +320,14 @@ export default function App() {
   const [missingDataTargetComicId, setMissingDataTargetComicId] = useState(null);
   const [showAboutView, setShowAboutView] = useState(false);
   const [legalModal, setLegalModal] = useState({ open: false, tab: 'privacy' });
+  const [showPlansModal, setShowPlansModal] = useState(false);
+  const [showStatsModal, setShowStatsModal] = useState(false);
+  const [unauthView, setUnauthView] = useState('landing'); // 'landing' | 'auth'
+  const [authInitialMode, setAuthInitialMode] = useState('login');
+  const [onboardingDismissed, setOnboardingDismissed] = useState(() => {
+    try { return localStorage.getItem('hq_collections_onboarding_done') === 'true'; } catch { return false; }
+  });
+  const { canInstall: canInstallPwa, promptInstall: handleInstallPwa } = usePwaInstall();
 
   // Controle de corrida para buscas sequenciais de ISBN
   const isbnRequestIdRef = useRef(0);
@@ -2695,10 +2709,81 @@ export default function App() {
     );
   }
 
-  // Se não autenticado e não estiver em modo convidado local, exibe a tela de login/cadastro
+  // Handlers da Fase 2 Comercial: Onboarding 30s & Preço de Capa (R$)
+  const handleDismissOnboarding = () => {
+    setOnboardingDismissed(true);
+    try { localStorage.setItem('hq_collections_onboarding_done', 'true'); } catch {}
+  };
+
+  const handleOnboardingAddSeries = async (selectedList = []) => {
+    if (!Array.isArray(selectedList) || selectedList.length === 0) return;
+    const basePos = comics.length;
+    const createdBatch = selectedList.map((item, idx) => ({
+      id: 'comic_' + Date.now() + '_' + idx + '_' + Math.random().toString(36).slice(2, 6),
+      name: item.name,
+      type: item.type || 'Mensal',
+      publisher: item.publisher || 'Marvel',
+      startFrom: 1,
+      showHiddenChunks: false,
+      startYear: '',
+      brazilPublisher: item.brazilPublisher || '',
+      mainHero: item.mainHero || '',
+      synopsis: '',
+      isbn: '',
+      ownedNumbers: [],
+      issueStates: {},
+      issueCovers: {},
+      manualCovers: {},
+      pendingCovers: {},
+      searchedIssues: {},
+      issueTitles: {},
+      position: basePos + idx,
+      isCompleted: false,
+      completedUntil: null,
+      expandedChunks: [],
+      createdAt: new Date().toISOString()
+    }));
+    const updated = await saveComicsBatch(currentUser?.uid || 'guest', createdBatch);
+    setComics(updated);
+    handleDismissOnboarding();
+  };
+
+  const handleUpdateCoverPrice = async (comicId, coverPrice) => {
+    const updated = await patchComicFields(currentUser?.uid || 'guest', comicId, { coverPrice });
+    setComics(updated);
+  };
+
+  // Se não autenticado e não estiver em modo convidado local, exibe Landing Page comercial -> AuthScreen
   if (!currentUser && !guestMode) {
+    if (unauthView === 'landing') {
+      return (
+        <>
+          <LandingPage
+            onOpenAuth={(mode = 'login') => {
+              setAuthInitialMode(mode);
+              setUnauthView('auth');
+            }}
+            onGuestExplore={() => {
+              setGuestMode(true);
+              setIsCollectionLoaded(false);
+            }}
+            onOpenAbout={() => setShowAboutView(true)}
+            onOpenLegal={(tab = 'privacy') => setLegalModal({ open: true, tab })}
+          />
+          <AboutView isOpen={showAboutView} onClose={() => setShowAboutView(false)} />
+          <LegalModal
+            isOpen={legalModal.open}
+            initialTab={legalModal.tab}
+            onClose={() => setLegalModal(prev => ({ ...prev, open: false }))}
+          />
+        </>
+      );
+    }
+
     return (
       <AuthScreen
+        initialMode={authInitialMode}
+        onBackToLanding={() => setUnauthView('landing')}
         onGuestLogin={() => {
           setGuestMode(true);
           setIsCollectionLoaded(false);
@@ -2781,7 +2866,7 @@ export default function App() {
             title={isAddFormExpanded ? 'Ocultar formulário de inclusão' : 'Expandir formulário para adicionar nova HQ'}
           >
             <Plus className={`w-4 h-4 stroke-[3] transition-transform duration-200 ${isAddFormExpanded ? 'rotate-45' : ''}`} />
-            <span>Adicionar HQ +</span>
+            <span>Adicionar HQ</span>
           </button>
 
           {/* Botão 2: Filtrar HQ (com ícone de funil) */}
@@ -3180,7 +3265,16 @@ export default function App() {
 
         {/* LISTAGEM DE QUADRINHOS */}
         <section className="space-y-3 pb-8">
-          {sortedAndFilteredComics.length === 0 ? (
+          {comics.length === 0 && !onboardingDismissed ? (
+            <OnboardingWizard
+              onAddSelectedSeries={handleOnboardingAddSeries}
+              onOpenScanner={() => {
+                setShowDetailedAddModal(true);
+                setShowBarcodeScanner(true);
+              }}
+              onSkip={handleDismissOnboarding}
+            />
+          ) : sortedAndFilteredComics.length === 0 ? (
             <div className="bg-[#101726]/80 rounded-2xl border border-dashed border-slate-800 p-8 text-center space-y-2">
               <BookOpen className="w-10 h-10 text-slate-600 mx-auto" />
               <p className="text-sm font-semibold text-slate-300">
@@ -4105,6 +4199,22 @@ export default function App() {
                 {viewingIssueDetail.comic.synopsis || viewingIssueDetail.comic.description || 'Nenhuma sinopse cadastrada para esta obra.'}
               </p>
             </div>
+
+            {/* Links de Compra Contextuais (Afiliados Amazon BR / Panini BR / Shopee) para edições faltantes ou Wishlist */}
+            {(() => {
+              const c = viewingIssueDetail.comic;
+              const n = viewingIssueDetail.issueNum;
+              const st = c.issueStates?.[n] || c.issueStates?.[String(n)] || (c.ownedNumbers?.includes(n) ? 'owned' : 'none');
+              if (st === 'owned' || st === 'read') return null;
+              return (
+                <BuyMissingCard
+                  title={c.name}
+                  issueNum={n}
+                  brazilPublisher={c.brazilPublisher || ''}
+                  isbn={n === 1 ? (c.isbn || '') : ''}
+                />
+              );
+            })()}
 
             <div className="pt-1">
               <button
@@ -5206,9 +5316,29 @@ export default function App() {
           setMissingDataTargetComicId(null);
           setShowMissingDataModal(true);
         }}
+        onOpenStats={() => setShowStatsModal(true)}
+        onOpenPlans={() => setShowPlansModal(true)}
         onOpenAbout={() => setShowAboutView(true)}
         onOpenLegal={() => setLegalModal({ open: true, tab: 'privacy' })}
+        canInstallPwa={canInstallPwa}
+        onInstallPwa={handleInstallPwa}
         onLogout={handleLogout}
+      />
+
+      {/* MODAL ESTATÍSTICAS, CONTROLE FINANCEIRO (R$) E WISHLIST */}
+      <StatsFinanceModal
+        isOpen={showStatsModal}
+        onClose={() => setShowStatsModal(false)}
+        comics={comics}
+        onUpdateCoverPrice={handleUpdateCoverPrice}
+      />
+
+      {/* MODAL PLANOS FREE VS PRO (CHECKOUT ASAAS) */}
+      <PlansModal
+        isOpen={showPlansModal}
+        onClose={() => setShowPlansModal(false)}
+        currentUser={currentUser}
+        comics={comics}
       />
 
       {/* TELA INSTITUCIONAL SOBRE (MILKFED DEVS && REQS LORDS) */}

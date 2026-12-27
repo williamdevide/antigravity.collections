@@ -1,6 +1,16 @@
 /**
  * Versão e Nome do Sistema
  * Gerenciado automaticamente pelo Agente Orquestrador sob o padrão SemVer (MAJOR.MINOR.PATCH)
+ * v2.1.0: Fase 2 Comercial (branch feature/v2.1-commercial-phase2):
+ *          Landing Page de conversão para visitantes deslogados, OnboardingWizard de 30s (para coleções
+ *          vazias), PWA offline-first (manifest.webmanifest + sw.js + hook usePwaInstall),
+ *          Controle Financeiro aditivo (coverPrice, issuePrices) com StatsFinanceModal,
+ *          Monetização via Asaas (Pix, Cartão, Boleto + NFS-e, /api/billing/checkout e /api/billing/webhook
+ *          com soft-launch sem bloquear usuários atuais) e links de afiliado transparentes (Amazon BR,
+ *          Panini BR/Awin e Shopee) em BuyMissingCard; guia documentation/GUIA_CHAVES_API.md.
+ *          Hardening de segurança: isolamento de rate limit por escopo, remoção de preço em
+ *          isValidCatalogEdition, sanitização de preços em firebase.js, remoção de e-mail hardcoded
+ *          no bundle, verificação emailVerified no checkout e webhook server-to-server sem CORS.
  * v2.0.0: Fundação Comercial HQs Collections (branch feature/v2-commercial-foundation):
  *          Modo Editar desassociado dos 3 modos de visualização (Lista, Capas, Grade) iniciando sempre
  *          desligado por segurança; novo motor Panini Brasil via Magento 2 GraphQL + /api/image-proxy
@@ -134,4 +144,4 @@
  *         fallback progressivo para edições mais antigas ao rejeitar uma capa.
  */
 export const APP_NAME = 'HQ Collections';
-export const APP_VERSION = '2.0.0';
+export const APP_VERSION = '2.1.0';

@@ -44,7 +44,7 @@ service cloud.firestore {
           'rejectedCovers', 'searchedIssues', 'issueTitles', 'manualCovers', 'position',
           'isCompleted', 'completedUntil', 'highestOpenedChunk', 'expandedChunks',
           'startYear', 'brazilPublisher', 'mainHero', 'preferredSeries',
-          'synopsis', 'description', 'isbn',
+          'synopsis', 'description', 'isbn', 'coverPrice', 'issuePrices',
           'createdAt', 'updatedAt', 'userId', 'uid', 'ownerId'
         ])
         && (!('name' in data) || (data.name is string && data.name.size() > 0 && data.name.size() <= 200))
@@ -72,6 +72,8 @@ service cloud.firestore {
         && (!('synopsis' in data) || (data.synopsis is string && data.synopsis.size() <= 5000))
         && (!('description' in data) || (data.description is string && data.description.size() <= 5000))
         && (!('isbn' in data) || (data.isbn is string && data.isbn.size() <= 30))
+        && (!('coverPrice' in data) || data.coverPrice == null || ((data.coverPrice is int || data.coverPrice is float) && data.coverPrice >= 0 && data.coverPrice <= 100000))
+        && (!('issuePrices' in data) || (data.issuePrices is map && data.issuePrices.size() <= 5000))
         && (!('createdAt' in data) || (data.createdAt is timestamp || (data.createdAt is string && data.createdAt.size() <= 50)))
         && (!('updatedAt' in data) || (data.updatedAt is timestamp || (data.updatedAt is string && data.updatedAt.size() <= 50)))
         && (!('id' in data) || (data.id is string && data.id.size() <= 128))

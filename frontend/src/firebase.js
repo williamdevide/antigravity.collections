@@ -82,12 +82,35 @@ const ALLOWED_COMIC_KEYS = new Set([
   'rejectedCovers', 'searchedIssues', 'issueTitles', 'manualCovers', 'position',
   'isCompleted', 'completedUntil', 'highestOpenedChunk', 'expandedChunks',
   'startYear', 'brazilPublisher', 'mainHero', 'preferredSeries',
-  'synopsis', 'description', 'isbn',
+  'synopsis', 'description', 'isbn', 'coverPrice', 'issuePrices',
   'createdAt', 'updatedAt', 'userId', 'uid', 'ownerId'
 ]);
 
 const MAX_BATCH_OPS = 450; // Margem segura abaixo do limite de 500 ops/batch do Firestore
 const MAX_DOC_BYTES = 920_000; // Margem segura abaixo do limite de 1 MiB do Firestore
+const MAX_PRICE_ENTRIES = 5000;
+
+function sanitizeCoverPrice(value) {
+  if (value === null || value === undefined || value === '' || typeof value === 'boolean') return null;
+  const num = Number(value);
+  if (!Number.isFinite(num) || num < 0 || num > 100000) return null;
+  return Math.round(num * 100) / 100;
+}
+
+function sanitizeIssuePrices(rawPrices) {
+  const out = {};
+  if (!rawPrices || typeof rawPrices !== 'object' || Array.isArray(rawPrices)) return out;
+  let count = 0;
+  for (const [k, v] of Object.entries(rawPrices)) {
+    if (count >= MAX_PRICE_ENTRIES) break;
+    if (v === null || v === undefined || v === '' || typeof v === 'boolean') continue;
+    const num = Number(v);
+    if (!Number.isFinite(num) || num < 0 || num > 100000) continue;
+    out[k] = Math.round(num * 100) / 100;
+    count += 1;
+  }
+  return out;
+}
 
 export function getEstimatedDocBytes(obj) {
   try {
@@ -188,6 +211,8 @@ export function sanitizeComicForFirestore(comic, userId = null) {
     mainHero: truncateStr(clean.mainHero || '', 100),
     synopsis: truncateStr(clean.synopsis || clean.description || '', 5000),
     isbn: truncateStr(clean.isbn || '', 30),
+    coverPrice: sanitizeCoverPrice(clean.coverPrice),
+    issuePrices: sanitizeIssuePrices(clean.issuePrices),
     preferredSeries: clean.preferredSeries && typeof clean.preferredSeries === 'object' ? clean.preferredSeries : null,
     createdAt: typeof clean.createdAt === 'string' ? clean.createdAt.slice(0, 50) : (clean.createdAt || new Date().toISOString()),
     updatedAt: new Date().toISOString()
@@ -491,6 +516,8 @@ export async function patchComicFields(arg1, arg2, arg3) {
       else if (k === 'isbn') cleanPartial[k] = truncateStr(v, 30);
       else if (k === 'startYear') cleanPartial[k] = truncateStr(v, 10);
       else if (k === 'brazilPublisher' || k === 'mainHero' || k === 'publisher' || k === 'type') cleanPartial[k] = truncateStr(v, 100);
+      else if (k === 'coverPrice') cleanPartial[k] = sanitizeCoverPrice(v);
+      else if (k === 'issuePrices') cleanPartial[k] = sanitizeIssuePrices(v);
       else cleanPartial[k] = v;
     }
   });
@@ -699,7 +726,7 @@ export function exportUserCollection(comics = [], format = 'json') {
   const jsonPayload = {
     exportedAt: new Date().toISOString(),
     app: 'HQ Collections',
-    version: '2.0.0',
+    version: '2.1.0',
     totalComics: comics.length,
     comics
   };

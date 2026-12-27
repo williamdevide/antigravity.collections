@@ -1,6 +1,6 @@
 {
   "name": "hq-collections-root",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "type": "module",
   "description": "HQ Collections - Plataforma Comercial para Controle de Coleções de HQs, Mangás e Encadernados",
   "private": true,

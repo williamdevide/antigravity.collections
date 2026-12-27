@@ -29,13 +29,15 @@ function apiDevPlugin() {
         const routeMap = [
           { prefix: '/api/scrape-cover', file: 'scrape-cover.js' },
           { prefix: '/api/enrich-comic', file: 'enrich-comic.js' },
-          { prefix: '/api/image-proxy', file: 'image-proxy.js' }
+          { prefix: '/api/image-proxy', file: 'image-proxy.js' },
+          { prefix: '/api/billing/checkout', file: 'billing/checkout.js' },
+          { prefix: '/api/billing/webhook', file: 'billing/webhook.js' }
         ];
         const match = routeMap.find(r => url.startsWith(r.prefix));
         if (!match) return next();
 
         try {
-          // Usa pathToFileURL absoluto para não quebrar quando o Vite compila o config em node_modules/.vite-temp/
+          // pathToFileURL absoluto para não quebrar quando o Vite compila o config em node_modules/.vite-temp/
           const absFile = pathToFileURL(path.join(apiRoot, match.file)).href;
           const handlerModule = await import(/* @vite-ignore */ absFile);
           const urlObj = new URL(url, 'http://localhost');

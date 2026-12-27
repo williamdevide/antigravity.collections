@@ -26,8 +26,8 @@ import { APP_NAME, APP_VERSION } from '../version';
 import AppLogo from './AppLogo';
 import LegalModal from './LegalModal';
 
-export default function AuthScreen({ onGuestLogin }) {
-  const [mode, setMode] = useState('login'); // 'login' | 'register' | 'forgot'
+export default function AuthScreen({ onGuestLogin, initialMode = 'login', onBackToLanding = null }) {
+  const [mode, setMode] = useState(initialMode); // 'login' | 'register' | 'forgot'
   const [email, setEmail] = useState(() => {
     try {
       return localStorage.getItem('hq_collections_remembered_email') || '';
@@ -173,6 +173,15 @@ export default function AuthScreen({ onGuestLogin }) {
   return (
     <div className="min-h-screen bg-[var(--bg-app)] text-[var(--text-primary)] flex flex-col justify-center items-center px-4 py-10">
       <div className="w-full max-w-md space-y-6">
+        {onBackToLanding && (
+          <button
+            type="button"
+            onClick={onBackToLanding}
+            className="text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center gap-1"
+          >
+            <span>← Voltar para a apresentação</span>
+          </button>
+        )}
         {/* Marca */}
         <div className="text-center space-y-2.5">
           <div className="inline-flex items-center justify-center">

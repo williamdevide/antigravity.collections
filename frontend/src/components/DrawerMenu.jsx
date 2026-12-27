@@ -10,7 +10,10 @@ import {
   Cloud,
   Database,
   Info,
-  Scale
+  Scale,
+  BarChart3,
+  Crown,
+  Download
 } from 'lucide-react';
 import { APP_NAME, APP_VERSION } from '../version';
 import AppLogo from './AppLogo';
@@ -26,8 +29,12 @@ export default function DrawerMenu({
   onOpenVoice,
   onOpenCoverSearch,
   onOpenMissingData,
+  onOpenStats,
+  onOpenPlans,
   onOpenAbout,
   onOpenLegal,
+  canInstallPwa = false,
+  onInstallPwa,
   onLogout
 }) {
   useEffect(() => {
@@ -75,6 +82,24 @@ export default function DrawerMenu({
       badge: missingMetadataCount > 0 ? `${missingMetadataCount}` : null,
       onClick: onOpenMissingData
     },
+    {
+      label: 'Estatísticas & Finanças',
+      desc: 'Valor do acervo (R$), leitura e wishlist',
+      icon: BarChart3,
+      onClick: onOpenStats
+    },
+    {
+      label: 'Plano & Assinatura',
+      desc: 'Free vs Pro (Pix/Cartão via Asaas)',
+      icon: Crown,
+      onClick: onOpenPlans
+    },
+    ...(canInstallPwa && onInstallPwa ? [{
+      label: 'Instalar App (PWA)',
+      desc: 'Acesso rápido offline na tela inicial',
+      icon: Download,
+      onClick: onInstallPwa
+    }] : []),
     {
       label: 'Configurações',
       desc: 'Temas Milkfed, densidade e vibração',

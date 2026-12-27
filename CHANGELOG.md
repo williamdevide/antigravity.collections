@@ -2,6 +2,32 @@
 
 Todas as mudanças notáveis do **HQ Collections** são documentadas neste arquivo seguindo o formato [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [2.1.0] - 2026-12-27
+
+### Added
+- **Landing Page Comercial (`LandingPage.jsx`):** página de conversão exibida apenas para visitantes deslogados (usuários autenticados acessam direto a estante), com hero anti-AI-slop, comparação Antes/Depois, grade de recursos, planos em BRL, FAQ e rodapé institucional `Milkfed Devs && Reqs Lords`.
+- **Onboarding de 30s (`OnboardingWizard.jsx`):** criação em 1 clique de séries brasileiras populares quando a coleção do usuário está vazia, com atalho para escanear ISBN.
+- **PWA Offline-First (`manifest.webmanifest`, `sw.js`, `usePwaInstall.js`):** cache do shell estático (ignorando `/api/` e `/__/`), `Network-First` para HTML e botão condicional "Instalar App" no menu lateral.
+- **Controle Financeiro Aditivo (`financeStats.js`, `StatsFinanceModal.jsx`):** KPIs de séries/edições/desejos/leitura e estimativa de valor do acervo em BRL (`coverPrice` e `issuePrices`, 100% aditivos e retrocompatíveis no Firestore).
+- **Billing Asaas Soft-Launch (`billingService.js`, `PlansModal.jsx`, `api/billing/checkout.js`, `api/billing/webhook.js`):** planos Grátis (50 séries / 250 edições), Pro Mensal (`R$ 12,90/mês`) e Pro Anual (`R$ 119,00/ano`, 23% OFF) via Pix, Cartão ou Boleto com webhook validado em tempo constante (`timingSafeEqual`).
+- **Afiliados Transparentes (`affiliateService.js`, `BuyMissingCard.jsx`):** links de busca/afiliado para Amazon BR, Panini BR (Awin) e Shopee em edições faltantes/desejadas, com aviso transparente de conformidade LGPD.
+- **Guia de Chaves API (`documentation/GUIA_CHAVES_API.md`):** passo a passo com links oficiais, custos e limites gratuitos para todas as variáveis de ambiente.
+
+### Changed
+- `frontend/src/firebase.js`: adicionados `coverPrice` e `issuePrices` com helpers unificados `sanitizeCoverPrice`/`sanitizeIssuePrices` (rejeitando `""`/`null`/`boolean`, limite de 5.000 entradas) reutilizados em `sanitizeComicForFirestore` e `patchComicFields`; `exportUserCollection` atualizado para `version: '2.1.0'`.
+- `api/_lib/security.js`: `verifyFirebaseIdToken` agora retorna `emailVerified`; `guardApiRequest` agora isola rate limits por `scope` para que buscas de capa em segundo plano não bloqueiem `/api/billing/checkout`.
+- `api/billing/checkout.js`: escopo de rate limit dedicado (`billing:checkout`), busca de cliente Asaas priorizando `externalReference` (e `email` apenas quando `emailVerified === true`) e validação de `paymentUrl` via `isSafeHttpsUrl`.
+- `api/billing/webhook.js`: rate limit próprio (`billing:webhook`) e remoção de cabeçalhos CORS (endpoint server-to-server com `X-Content-Type-Options: nosniff`).
+- `frontend/src/services/billingService.js` e `.env.example`: removido e-mail pessoal hardcoded do bundle público; configuração via `VITE_FOUNDER_EMAILS`.
+- `frontend/src/components/AuthScreen.jsx` e `DrawerMenu.jsx`: suporte a `initialMode`/`onBackToLanding`, atalhos de **Estatísticas & Finanças**, **Plano & Assinatura** e instalação PWA.
+
+### Fixed
+- `firestore.rules`: removidas validações residuais de `coverPrice`/`issuePrices` de `isValidCatalogEdition` (mantendo-as apenas em `isValidComic`, onde preços são privados do usuário).
+- `frontend/src/components/PlansModal.jsx`: validação `https://` antes de renderizar `<a href>` do link de pagamento.
+- `frontend/src/components/OnboardingWizard.jsx`: texto do botão desabilitado quando nenhuma série está selecionada (`"Selecione ao menos 1 série"`).
+- `frontend/src/App.jsx`: removido `+` duplicado no botão `"Adicionar HQ"`.
+- `frontend/src/__tests__/`: adicionados `affiliateService.test.js` e `billingAndFinance.test.js` (cobrindo fundador, soft-launch, cálculo BRL, webhook Asaas e isolamento de rate limit).
+
 ## [2.0.0] - 2026-12-27
 
 ### Added
