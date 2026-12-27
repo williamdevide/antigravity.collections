@@ -1,6 +1,14 @@
 /**
  * Versão e Nome do Sistema
  * Gerenciado automaticamente pelo Agente Orquestrador sob o padrão SemVer (MAJOR.MINOR.PATCH)
+ * v2.2.1: Hotfix Motor Panini Brasil (branch fix/v2.2.1-panini-cloudimage):
+ *          Extração oficial das capas em alta resolução via custom_attributesV2
+ *          (cloudimage_base_image_full / cloud_image -> CloudFront d14d9vp3wdof84.cloudfront.net),
+ *          resolvendo edições com panini-placeholder.png (ex.: Capitão América E Os Vingadores #10);
+ *          bloqueio de assinaturas/kits (SUB/BUNDLE) e percentuais ("10% Desc.")/prazos ("6 Meses")
+ *          em matchIssueNumber; correspondência por atributo estruturado `number`; bypass real de
+ *          cache (forceRefresh / nocache=1) no recarregar manual; e enriquecimento oficial Panini
+ *          (sinopse PT-BR, ano, ISBN, preço de capa e editora) em /api/enrich-comic.
  * v2.2.0: Fase 3 Comercial (branch feature/v2.2-commercial-phase3):
  *          Persistência server-side de assinaturas via Firestore REST API + JWT RS256 nativo
  *          (api/_lib/firestoreAdmin.js + webhook.js com retry 503 e hash SHA-256 timingSafeEqual)
@@ -153,4 +161,4 @@
  *         fallback progressivo para edições mais antigas ao rejeitar uma capa.
  */
 export const APP_NAME = 'HQ Collections';
-export const APP_VERSION = '2.2.0';
+export const APP_VERSION = '2.2.1';

@@ -726,7 +726,7 @@ export function exportUserCollection(comics = [], format = 'json') {
   const jsonPayload = {
     exportedAt: new Date().toISOString(),
     app: 'HQ Collections',
-    version: '2.2.0',
+    version: '2.2.1',
     totalComics: comics.length,
     comics
   };

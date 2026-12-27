@@ -18,6 +18,11 @@ export function matchIssueNumber(title, comicOrIssue, maybeIssue) {
   const normTitle = title.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
   const normComic = comicName ? comicName.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '') : '';
 
+  // 0. Rejeitar assinaturas, kits e bundles promocionais
+  if (/^\s*(assinatura|kit\b|comece por aqui)/.test(normTitle) || /\bmeses\b.*\d+\s*%/.test(normTitle)) {
+    return false;
+  }
+
   // 1. Validar que o produto pertence à HQ pesquisada (evita títulos totalmente divergentes como Deadpool para Wolverine)
   if (normComic) {
     const stopWords = new Set(['star', 'wars', 'starwars', 'the', 'hq', 'revista', 'livro', 'edicao', 'especial', 'volume', 'comic', 'comics', 'marvel', 'dc', 'de', 'da', 'do', 'das', 'dos', 'a', 'o', 'as', 'os', 'e', 'em', 'para', 'com']);
@@ -25,15 +30,22 @@ export function matchIssueNumber(title, comicOrIssue, maybeIssue) {
     if (comicWords.length > 0) {
       const engMapped = getEnglishTitle(normComic).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
       const engWords = engMapped.split(/[^a-z0-9]+/).filter(w => w.length > 2 && !stopWords.has(w));
-      const hasMatch = comicWords.some(w => normTitle.includes(w)) || engWords.some(w => normTitle.includes(w));
+      const requiredComic = comicWords.length >= 2 ? Math.min(2, comicWords.length) : 1;
+      const requiredEng = engWords.length >= 2 ? Math.min(2, engWords.length) : 1;
+      const comicMatchCount = comicWords.filter(w => normTitle.includes(w)).length;
+      const engMatchCount = engWords.filter(w => normTitle.includes(w)).length;
+      const hasMatch = comicMatchCount >= requiredComic || (engWords.length > 0 && engMatchCount >= requiredEng);
       if (!hasMatch) {
         return false;
       }
     }
   }
 
-  // 2. Remover anos de 4 dígitos (1950 a 2035) para não confundir anos como 2025 ou 2026 com edições
-  const withoutYears = normTitle.replace(/\b(19\d{2}|20[0-3]\d)\b/g, ' ');
+  // 2. Remover anos de 4 dígitos (1950 a 2035), percentuais e prazos antes de extrair números
+  const withoutYears = normTitle
+    .replace(/\b(19\d{2}|20[0-3]\d)\b/g, ' ')
+    .replace(/\b\d+\s*%/g, ' ')
+    .replace(/\b\d+\s*mes(?:es)?\b/g, ' ');
 
   // 3. Tratar padrão Fandom internacional: "Wolverine Vol 8 2" (volume 8, edição 2)
   const fandomVolMatch = withoutYears.match(/\bvol(?:ume|\.)?\s+(\d+)\s+(\d+)\b/i);
@@ -449,7 +461,8 @@ function setClientCache(key, data) {
   CLIENT_COVER_CACHE.set(key, { ts: Date.now(), data });
 }
 
-export async function searchIssueCover(comic, issueNum, rejectedUrls = []) {
+export async function searchIssueCover(comic, issueNum, rejectedUrls = [], options = {}) {
+  const forceRefresh = Boolean(options?.forceRefresh);
   const title = comic.name;
   const publisher = comic.publisher || 'Marvel';
   const issue = String(issueNum);
@@ -459,7 +472,7 @@ export async function searchIssueCover(comic, issueNum, rejectedUrls = []) {
   const startYear = comic.startYear || '';
 
   const cacheKey = `single|${title}|${issue}|${publisher}|${brazilPublisher}`;
-  if (rejectedUrls.length === 0) {
+  if (!forceRefresh && rejectedUrls.length === 0) {
     const cached = getClientCache(cacheKey);
     if (cached) return cached;
 
@@ -495,7 +508,7 @@ export async function searchIssueCover(comic, issueNum, rejectedUrls = []) {
   // 1. Endpoint Serverless unificado /api/scrape-cover (Panini GraphQL + Mercado Livre + Conectores + Fandom + Google Books)
   try {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 8000);
+    const timeoutId = setTimeout(() => controller.abort(), 10000);
     const usePost = rejectedUrls.length > 0;
 
     let resp;
@@ -513,6 +526,7 @@ export async function searchIssueCover(comic, issueNum, rejectedUrls = []) {
           issueTitle,
           startYear,
           rejected: rejectedUrls,
+          ...(forceRefresh ? { forceRefresh: true } : {}),
           prefYear: prefSeries?.year || undefined,
           prefVol: prefSeries?.volume || undefined,
           prefSource: prefSeries?.source || undefined
@@ -528,6 +542,7 @@ export async function searchIssueCover(comic, issueNum, rejectedUrls = []) {
         issueTitle,
         startYear
       });
+      if (forceRefresh) qs.set('nocache', '1');
       if (prefSeries?.year) qs.set('prefYear', String(prefSeries.year));
       if (prefSeries?.volume) qs.set('prefVol', String(prefSeries.volume));
       if (prefSeries?.source) qs.set('prefSource', String(prefSeries.source));
@@ -813,7 +828,8 @@ export async function searchOpenLibraryClient(title, issueNum, rejectedUrls = []
  * Busca todas as ocorrências de capas disponíveis para uma HQ e número de edição
  * Retorna uma lista completa de alternativas com ano, volume, fonte e imagem
  */
-export async function searchAllIssueCovers(comic, issueNum, rejectedUrls = []) {
+export async function searchAllIssueCovers(comic, issueNum, rejectedUrls = [], options = {}) {
+  const forceRefresh = Boolean(options?.forceRefresh);
   const title = comic.name;
   const publisher = comic.publisher || 'Marvel';
   const issue = String(issueNum);
@@ -823,7 +839,7 @@ export async function searchAllIssueCovers(comic, issueNum, rejectedUrls = []) {
   const startYear = comic.startYear || '';
 
   const cacheKey = `all|${title}|${issue}|${publisher}|${brazilPublisher}`;
-  if (rejectedUrls.length === 0) {
+  if (!forceRefresh && rejectedUrls.length === 0) {
     const cached = getClientCache(cacheKey);
     if (cached) return cached;
   }
@@ -835,7 +851,7 @@ export async function searchAllIssueCovers(comic, issueNum, rejectedUrls = []) {
   // 1. Endpoint Serverless unificado /api/scrape-cover (POST quando há rejeições para preservar vírgulas em URLs)
   try {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 8500);
+    const timeoutId = setTimeout(() => controller.abort(), 10500);
     let resp;
     if (rejectedUrls.length > 0) {
       resp = await fetch('/api/scrape-cover', {
@@ -852,6 +868,7 @@ export async function searchAllIssueCovers(comic, issueNum, rejectedUrls = []) {
           startYear,
           all: true,
           rejected: rejectedUrls,
+          ...(forceRefresh ? { forceRefresh: true } : {}),
           prefYear: prefSeries?.year || undefined,
           prefVol: prefSeries?.volume || undefined,
           prefSource: prefSeries?.source || undefined
@@ -868,6 +885,7 @@ export async function searchAllIssueCovers(comic, issueNum, rejectedUrls = []) {
         startYear,
         all: 'true'
       });
+      if (forceRefresh) qs.set('nocache', '1');
       if (prefSeries?.year) qs.set('prefYear', String(prefSeries.year));
       if (prefSeries?.volume) qs.set('prefVol', String(prefSeries.volume));
       if (prefSeries?.source) qs.set('prefSource', String(prefSeries.source));

@@ -1,4 +1,4 @@
-# 🔑 Guia Passo-a-Passo de Chaves & Credenciais — HQ Collections `v2.2.0`
+# 🔑 Guia Passo-a-Passo de Chaves & Credenciais — HQ Collections `v2.2.1`
 
 Este guia reúne os **links oficiais**, **custos/limites gratuitos** e o **passo a passo** para gerar cada chave opcional e comercial do **HQ Collections**.
 

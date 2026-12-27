@@ -16,6 +16,13 @@ import {
   parseRejectedUrls,
   sanitizeQueryText
 } from './_lib/security.js';
+import {
+  queryPaniniProducts,
+  extractPaniniCoverUrl,
+  isPaniniSubscriptionOrBundle
+} from './_lib/paniniGraphql.js';
+
+export { extractPaniniCoverUrl, isPaniniSubscriptionOrBundle };
 
 const TITLE_MAP = {
   // DC Comics & Vertigo
@@ -191,6 +198,37 @@ async function resolveEnglishTitle(title) {
   return title;
 }
 
+const TITLE_STOP_WORDS = new Set([
+  'star', 'wars', 'starwars', 'the', 'hq', 'revista', 'livro', 'edicao',
+  'especial', 'volume', 'comic', 'comics', 'marvel', 'dc', 'manga',
+  'de', 'da', 'do', 'das', 'dos', 'a', 'o', 'as', 'os', 'e', 'em', 'para', 'com'
+]);
+
+const SUBSCRIPTION_OR_KIT_RE = /^\s*(assinatura|kit\b|comece por aqui)/i;
+const SUBSCRIPTION_PROMO_RE = /\bmeses\b.*\d+\s*%/i;
+
+function titleMatchesComic(normTitle, comicName) {
+  const normComic = comicName ? normalizeText(comicName) : '';
+  if (!normComic) return true;
+
+  const comicWords = normComic.split(/[^a-z0-9]+/).filter(w => w.length > 2 && !TITLE_STOP_WORDS.has(w));
+  if (comicWords.length === 0) return true;
+
+  const requiredMatches = comicWords.length >= 2 ? Math.min(2, comicWords.length) : 1;
+  const ptMatches = comicWords.filter(w => normTitle.includes(w)).length;
+  if (ptMatches >= requiredMatches) return true;
+
+  const engMapped = normalizeText(getEnglishTitle(normComic));
+  const engWords = engMapped.split(/[^a-z0-9]+/).filter(w => w.length > 2 && !TITLE_STOP_WORDS.has(w));
+  if (engWords.length > 0) {
+    const engRequired = Math.min(requiredMatches, engWords.length);
+    const engMatches = engWords.filter(w => normTitle.includes(w)).length;
+    if (engMatches >= engRequired) return true;
+  }
+
+  return false;
+}
+
 /**
  * Valida correspondência estrita de HQ e número de edição (inclui Mangás: Vol/Tomo/Livro/Parte).
  */
@@ -203,25 +241,27 @@ export function matchIssueNumber(title, comicOrIssue, maybeIssue) {
   if (Number.isNaN(num)) return false;
 
   const normTitle = normalizeText(title);
-  const normComic = comicName ? normalizeText(comicName) : '';
 
-  if (normComic) {
-    const stopWords = new Set([
-      'star', 'wars', 'starwars', 'the', 'hq', 'revista', 'livro', 'edicao',
-      'especial', 'volume', 'comic', 'comics', 'marvel', 'dc', 'manga',
-      'de', 'da', 'do', 'das', 'dos', 'a', 'o', 'as', 'os', 'e', 'em', 'para', 'com'
-    ]);
-    const comicWords = normComic.split(/[^a-z0-9]+/).filter(w => w.length > 2 && !stopWords.has(w));
-    if (comicWords.length > 0) {
-      const engMapped = normalizeText(getEnglishTitle(normComic));
-      const engWords = engMapped.split(/[^a-z0-9]+/).filter(w => w.length > 2 && !stopWords.has(w));
-      const hasMatch = comicWords.some(w => normTitle.includes(w)) || engWords.some(w => normTitle.includes(w));
-      if (!hasMatch) return false;
-    }
+  // Rejeita imediatamente assinaturas, kits e promoções recorrentes
+  if (SUBSCRIPTION_OR_KIT_RE.test(normTitle) || SUBSCRIPTION_PROMO_RE.test(normTitle)) {
+    return false;
   }
 
-  // Isola anos de 4 dígitos para não confundir (2025) com edição #2025
-  const withoutYears = normTitle.replace(/\b(19\d{2}|20[0-3]\d)\b/g, ' ');
+  if (comicName && !titleMatchesComic(normTitle, comicName)) {
+    return false;
+  }
+
+  // Isola anos de 4 dígitos, percentuais e prazos de assinatura antes de extrair números
+  const withoutYears = normTitle
+    .replace(/\b(19\d{2}|20[0-3]\d)\b/g, ' ')
+    .replace(/\b\d+\s*%/g, ' ')
+    .replace(/\b\d+\s*mes(?:es)?\b/g, ' ');
+
+  // Padrão Panini "Vol. 10/28" (volume 10, edição 28)
+  const volSlashMatch = withoutYears.match(/\bvol(?:ume|\.)?\s*0*(\d+)\s*\/\s*0*(\d+)\b/i);
+  if (volSlashMatch) {
+    return parseInt(volSlashMatch[2], 10) === num;
+  }
 
   // Intervalo explícito (ex.: "#1-5" ou "vol 1 a 3")
   const rangeMatch = withoutYears.match(/\b0*(\d+)\s*(?:-|a|at[eé])\s*0*(\d+)\b/i);
@@ -309,6 +349,13 @@ export function scoreCandidate(candidate, cleanTitle, issueNum, prefSeries = nul
     score += 500000;
   }
 
+  // Bônus/penalização pelo número estruturado oficial da Panini Brasil
+  if (candidate.exactPaniniNumber === true) {
+    score += 350000;
+  } else if (candidate.paniniNumber && candidate.paniniNumber !== num) {
+    score -= 250000;
+  }
+
   // Bônus para metadados extras enviados pelo frontend (hero, issueTitle, startYear)
   const normHero = normalizeText(extraMeta.hero || '');
   const normIssueTitle = normalizeText(extraMeta.issueTitle || '');
@@ -394,22 +441,6 @@ function getWikiLabel(wiki) {
   return labels[wiki] || `${wiki.toUpperCase()} Fandom`;
 }
 
-function normalizePaniniImageUrl(rawUrl) {
-  if (!rawUrl || !rawUrl.startsWith('https://')) return '';
-  try {
-    const parsed = new URL(rawUrl);
-    const host = parsed.hostname.toLowerCase();
-    // Remove query strings com vírgulas (?optimize=medium&bg-color=255,255,255...) da Panini
-    // URL limpa (521x800 JPEG) carrega direto no navegador com referrerPolicy="no-referrer" e Cache-Control 1 ano
-    if ((host === 'panini.com.br' || host === 'www.panini.com.br') && parsed.pathname.includes('/media/catalog/product/')) {
-      return `${parsed.origin}${parsed.pathname}`;
-    }
-  } catch {
-    return '';
-  }
-  return rawUrl;
-}
-
 function getCachedCoverResult(cacheKey) {
   const entry = COVER_CACHE.get(cacheKey);
   if (!entry) return null;
@@ -429,87 +460,45 @@ function setCachedCoverResult(cacheKey, data) {
 }
 
 /**
- * 1. Panini Brasil via Magento 2 GraphQL (contorna Fastly HTML 403!)
+ * 1. Panini Brasil via Magento 2 GraphQL (contorna Fastly HTML 403 e resolve Cloudimage/CloudFront!)
  */
 export async function searchPaniniBrasil(title, issueNum, rejectedUrls = [], returnAll = false, prefSeries = null, extraMeta = {}) {
   const issueStr = String(issueNum || '1').trim();
   const issuePad = issueStr.padStart(2, '0');
-  const queryText = extraMeta.issueTitle ? `${title} ${extraMeta.issueTitle}` : `${title} ${issuePad}`;
+  const targetNum = Number(issueNum);
 
   const queries = Array.from(new Set([
-    `${title} ${issuePad}`,
-    extraMeta.startYear ? `${title} (${extraMeta.startYear}) ${issuePad}` : '',
-    queryText,
-    `${title} ${issueStr}`
+    `${title} ${issueStr}`,
+    issuePad !== issueStr ? `${title} ${issuePad}` : '',
+    extraMeta.issueTitle ? `${title} ${extraMeta.issueTitle}` : ''
   ].filter(Boolean))).slice(0, 2);
 
-  const gqlQuery = `query SearchProducts($s: String!) {
-    products(search: $s, pageSize: 12) {
-      items {
-        name
-        sku
-        url_key
-        image { url }
-        small_image { url }
-        price_range {
-          minimum_price {
-            regular_price { value currency }
-          }
-        }
-      }
-    }
-  }`;
-
   const fetchGraphQL = async (s) => {
-    try {
-      const controller = new AbortController();
-      const tid = setTimeout(() => controller.abort(), 3500);
-      const res = await fetch('https://panini.com.br/graphql', {
-        method: 'POST',
-        signal: controller.signal,
-        headers: {
-          'Content-Type': 'application/json',
-          'Accept': 'application/json',
-          'Accept-Language': 'pt-BR,pt;q=0.9',
-          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36'
-        },
-        body: JSON.stringify({ query: gqlQuery, variables: { s } })
+    const products = await queryPaniniProducts(s, { pageSize: 12, timeoutMs: 5500 });
+    const found = [];
+
+    for (const prod of products) {
+      if (prod.isSubOrBundle || !prod.coverUrl || !prod.name) continue;
+      const normProdName = normalizeText(prod.name);
+      if (SUBSCRIPTION_OR_KIT_RE.test(normProdName) || SUBSCRIPTION_PROMO_RE.test(normProdName)) continue;
+      if (!titleMatchesComic(normProdName, title)) continue;
+
+      const exactPaniniNumber = prod.issueNumber === targetNum;
+      if (!exactPaniniNumber && !matchIssueNumber(prod.name, title, issueNum)) continue;
+
+      found.push({
+        title: prod.name,
+        coverUrl: prod.coverUrl,
+        rawUrl: prod.rawUrl || prod.coverUrl,
+        source: 'Panini Brasil (GraphQL Oficial)',
+        year: prod.year || 2024,
+        sku: prod.sku || undefined,
+        price: typeof prod.price === 'number' ? prod.price : undefined,
+        exactPaniniNumber,
+        paniniNumber: prod.issueNumber || null
       });
-      clearTimeout(tid);
-      if (!res.ok) return [];
-      const json = await res.json();
-      const items = json?.data?.products?.items || [];
-      const found = [];
-
-      for (const item of items) {
-        const prodTitle = String(item?.name || '').trim();
-        const rawImg = String(item?.image?.url || item?.small_image?.url || '').trim();
-        if (!prodTitle || !rawImg) continue;
-        // Ignora placeholder oficial da Panini
-        if (/panini-placeholder/i.test(rawImg)) continue;
-        if (!matchIssueNumber(prodTitle, title, issueNum)) continue;
-
-        const cleanImgUrl = normalizePaniniImageUrl(rawImg);
-        if (!cleanImgUrl) continue;
-
-        const yearMatch = prodTitle.match(/\b(20[0-3][0-9]|19[5-9][0-9])\b/);
-        const parsedYear = yearMatch ? parseInt(yearMatch[1], 10) : 2024;
-        const priceVal = item?.price_range?.minimum_price?.regular_price?.value;
-
-        found.push({
-          title: prodTitle,
-          coverUrl: cleanImgUrl,
-          rawUrl: rawImg,
-          source: 'Panini Brasil (GraphQL Oficial)',
-          year: parsedYear,
-          sku: item?.sku || undefined,
-          price: typeof priceVal === 'number' ? priceVal : undefined
-        });
-      }
-      return found;
-    } catch {
-      return [];
     }
+    return found;
   };
 
   const results = await Promise.allSettled(queries.map(fetchGraphQL));
@@ -873,6 +862,7 @@ export default async function handler(req, res) {
   const prefYear = params.prefYear ? parseInt(params.prefYear, 10) : null;
   const prefVol = params.prefVol ? parseInt(params.prefVol, 10) : null;
   const returnAll = params.all === 'true' || params.all === '1' || params.all === true;
+  const forceRefresh = params.nocache === '1' || params.nocache === 'true' || params.forceRefresh === true || params.forceRefresh === 'true';
 
   if (!title || Number.isNaN(issueNum) || issueNum < 1 || issueNum > 9999) {
     return res.status(400).json({ error: 'Parâmetros "title" e "issue" (1..9999) são obrigatórios.' });
@@ -887,7 +877,7 @@ export default async function handler(req, res) {
   const extraMeta = { hero, issueTitle, startYear };
 
   const cacheKey = `${title.toLowerCase()}|${issueNum}|${publisher}|${brazilPub}|${hero}|${issueTitle}|${startYear}|${returnAll}`;
-  const cached = rejectedUrls.length === 0 ? getCachedCoverResult(cacheKey) : null;
+  const cached = (!forceRefresh && rejectedUrls.length === 0) ? getCachedCoverResult(cacheKey) : null;
   if (cached) {
     return res.json(cached);
   }

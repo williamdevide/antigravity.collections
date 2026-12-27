@@ -10,6 +10,7 @@
  */
 
 import { applyCorsHeaders, guardApiRequest, sanitizeQueryText } from './_lib/security.js';
+import { queryPaniniProducts } from './_lib/paniniGraphql.js';
 
 const ENRICH_CACHE = new Map();
 const ENRICH_TTL = 10 * 60 * 1000;
@@ -289,6 +290,62 @@ async function fetchMercadoLivreByISBN(isbn = '') {
 }
 
 /**
+ * Panini Brasil (GraphQL Oficial) — fonte prioritária após busca exata por ISBN.
+ */
+async function fetchPaniniMetadata(cleanTitle) {
+  if (!cleanTitle) return null;
+
+  try {
+    const products = await queryPaniniProducts(cleanTitle, { pageSize: 6, timeoutMs: 4500 });
+    const matches = products.filter(prod =>
+      !prod.isSubOrBundle &&
+      (textMatchesTitle(prod.name, cleanTitle) || textMatchesTitle(prod.collection, cleanTitle))
+    );
+    if (matches.length === 0) return null;
+
+    matches.sort((a, b) => {
+      const score = (p) => (
+        (p.coverUrl ? 4 : 0) +
+        (p.description ? 3 : 0) +
+        (p.isbn ? 2 : 0) +
+        (p.price ? 1 : 0) +
+        (normalizeStr(p.collection) === normalizeStr(cleanTitle) ? 3 : 0)
+      );
+      return score(b) - score(a);
+    });
+
+    const prod = matches[0];
+    const combinedText = `${prod.name} ${prod.collection} ${prod.editorial} ${prod.description}`;
+    const isManga = /\bmang[áa]s?\b/i.test(`${prod.name} ${prod.collection} ${prod.editorial} ${cleanTitle}`);
+
+    return {
+      title: prod.name || '',
+      synopsis: (prod.description || '').trim().slice(0, 4000),
+      brazilPublisher: isManga ? 'Panini Mangás' : 'Panini',
+      publisher: inferOriginalPublisherFromText(`${prod.name} ${prod.editorial} ${prod.description}`),
+      startYear: prod.year ? extractYear(prod.year) : '',
+      mainHero: inferHeroFromText(combinedText),
+      isbn: prod.isbn || '',
+      coverPrice: typeof prod.price === 'number' && Number.isFinite(prod.price) && prod.price > 0 ? prod.price : null,
+      coverUrl: prod.coverUrl || '',
+      sources: {
+        title: 'Panini Brasil (Oficial)',
+        synopsis: 'Panini Brasil (Oficial)',
+        brazilPublisher: 'Panini Brasil (Oficial)',
+        publisher: 'Panini Brasil (Oficial)',
+        startYear: 'Panini Brasil (Oficial)',
+        mainHero: 'Panini Brasil (Oficial)',
+        isbn: 'Panini Brasil (Oficial)',
+        coverPrice: 'Panini Brasil (Oficial)',
+        coverUrl: 'Panini Brasil (Oficial)'
+      }
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Universo HQ (WordPress REST API oficial) — sem usar a data da resenha como ano da HQ.
  */
 async function fetchUniversoHQMetadata(cleanTitle) {
@@ -413,7 +470,7 @@ async function fetchStrictWikipediaPT(cleanTitle) {
   return result;
 }
 
-export async function enrichComicMetadata({ title = '', publisher = '', isbn = '', startYear = '', brazilPub = '', mainHero = '', synopsis = '' }) {
+export async function enrichComicMetadata({ title = '', publisher = '', isbn = '', startYear = '', brazilPub = '', mainHero = '', synopsis = '', coverPrice = '' }) {
   const cleanTitle = sanitizeQueryText(title, 150);
   const cleanIsbn = String(isbn || '').replace(/[^0-9X]/gi, '').trim().slice(0, 18);
 
@@ -430,20 +487,21 @@ export async function enrichComicMetadata({ title = '', publisher = '', isbn = '
 
   if (!cachedPool) {
     const isbnLookupCode = cleanIsbn.length >= 10 ? cleanIsbn.slice(0, 13) : '';
-    const [brRes, gbRes, olRes, mlRes, uhqRes, wikiRes] = await Promise.allSettled([
+    const [brRes, gbRes, olRes, mlRes, paniniRes, uhqRes, wikiRes] = await Promise.allSettled([
       isbnLookupCode ? fetchBrasilAPIByISBN(isbnLookupCode) : Promise.resolve(null),
       isbnLookupCode ? fetchGoogleBooksByISBN(isbnLookupCode) : Promise.resolve(null),
       isbnLookupCode ? fetchOpenLibraryByISBN(isbnLookupCode) : Promise.resolve(null),
       isbnLookupCode ? fetchMercadoLivreByISBN(isbnLookupCode) : Promise.resolve(null),
+      cleanTitle ? fetchPaniniMetadata(cleanTitle) : Promise.resolve(null),
       cleanTitle ? fetchUniversoHQMetadata(cleanTitle) : Promise.resolve(null),
       cleanTitle ? fetchStrictWikipediaPT(cleanTitle) : Promise.resolve(null)
     ]);
 
-    const orderedSources = [brRes, mlRes, gbRes, olRes, uhqRes, wikiRes]
+    const orderedSources = [brRes, mlRes, gbRes, olRes, paniniRes, uhqRes, wikiRes]
       .map(r => (r.status === 'fulfilled' ? r.value : null))
       .filter(Boolean);
 
-    const pool = { title: '', synopsis: '', startYear: '', brazilPublisher: '', mainHero: '', publisher: '', coverUrl: '', sources: {} };
+    const pool = { title: '', synopsis: '', startYear: '', brazilPublisher: '', mainHero: '', publisher: '', isbn: '', coverPrice: null, coverUrl: '', sources: {} };
 
     for (const src of orderedSources) {
       if (!pool.title && src.title) { pool.title = src.title; pool.sources.title = src.sources?.title || 'API'; }
@@ -451,6 +509,12 @@ export async function enrichComicMetadata({ title = '', publisher = '', isbn = '
       if (!pool.brazilPublisher && src.brazilPublisher) { pool.brazilPublisher = src.brazilPublisher; pool.sources.brazilPublisher = src.sources?.brazilPublisher || 'API'; }
       if (!pool.startYear && src.startYear) { pool.startYear = src.startYear; pool.sources.startYear = src.sources?.startYear || 'API'; }
       if (!pool.mainHero && src.mainHero) { pool.mainHero = src.mainHero; pool.sources.mainHero = src.sources?.mainHero || 'API'; }
+      if (!pool.publisher && src.publisher) { pool.publisher = src.publisher; pool.sources.publisher = src.sources?.publisher || 'API'; }
+      if (!pool.isbn && src.isbn) { pool.isbn = src.isbn; pool.sources.isbn = src.sources?.isbn || 'API'; }
+      if (pool.coverPrice === null && typeof src.coverPrice === 'number' && src.coverPrice > 0) {
+        pool.coverPrice = src.coverPrice;
+        pool.sources.coverPrice = src.sources?.coverPrice || 'API';
+      }
       if (!pool.coverUrl && src.coverUrl) { pool.coverUrl = src.coverUrl; pool.sources.coverUrl = src.sources?.coverUrl || 'API'; }
     }
 
@@ -462,10 +526,12 @@ export async function enrichComicMetadata({ title = '', publisher = '', isbn = '
         pool.sources.mainHero = 'Análise de Título';
       }
     }
-    const inferredOrigPub = inferOriginalPublisherFromText(`${effectiveTitle} ${pool.synopsis} ${publisher}`);
-    if (inferredOrigPub) {
-      pool.publisher = inferredOrigPub;
-      pool.sources.publisher = 'Catálogo HQ';
+    if (!pool.publisher) {
+      const inferredOrigPub = inferOriginalPublisherFromText(`${effectiveTitle} ${pool.synopsis} ${publisher}`);
+      if (inferredOrigPub) {
+        pool.publisher = inferredOrigPub;
+        pool.sources.publisher = 'Catálogo HQ';
+      }
     }
 
     cachedPool = pool;
@@ -503,6 +569,14 @@ export async function enrichComicMetadata({ title = '', publisher = '', isbn = '
     fields.publisher = cachedPool.publisher;
     sources.publisher = cachedPool.sources.publisher;
   }
+  if (!cleanIsbn && cachedPool.isbn) {
+    fields.isbn = cachedPool.isbn;
+    sources.isbn = cachedPool.sources.isbn;
+  }
+  if (!String(coverPrice ?? '').trim() && typeof cachedPool.coverPrice === 'number' && cachedPool.coverPrice > 0) {
+    fields.coverPrice = cachedPool.coverPrice;
+    sources.coverPrice = cachedPool.sources.coverPrice;
+  }
   if (cachedPool.coverUrl) {
     fields.coverUrl = cachedPool.coverUrl;
     sources.coverUrl = cachedPool.sources.coverUrl;
@@ -532,13 +606,13 @@ export default async function handler(req, res) {
     ? { ...req.query, ...req.body }
     : (req.query || {});
 
-  const { title, publisher, isbn, startYear, brazilPub, mainHero, synopsis } = params;
+  const { title, publisher, isbn, startYear, brazilPub, mainHero, synopsis, coverPrice } = params;
   if (!title && !isbn) {
     return res.status(400).json({ error: 'Informe ao menos "title" ou "isbn".' });
   }
 
   try {
-    const result = await enrichComicMetadata({ title, publisher, isbn, startYear, brazilPub, mainHero, synopsis });
+    const result = await enrichComicMetadata({ title, publisher, isbn, startYear, brazilPub, mainHero, synopsis, coverPrice });
     return res.json(result);
   } catch (err) {
     console.error('[api/enrich-comic] Erro interno:', err?.message || err);

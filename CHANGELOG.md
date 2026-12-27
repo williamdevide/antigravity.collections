@@ -2,6 +2,17 @@
 
 Todas as mudanças notáveis do **HQ Collections** são documentadas neste arquivo seguindo o formato [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [2.2.1] - 2026-12-27
+
+### Fixed
+- **Motor Panini Brasil — Capas Reais via CloudFront DAM (`api/_lib/paniniGraphql.js`, `api/scrape-cover.js`):** quase todas as edições individuais retornam `panini-placeholder.png` em `image.url`; a busca agora lê `custom_attributesV2` (`cloudimage_base_image_full` e fallback `cloud_image` JSON → `https://d14d9vp3wdof84.cloudfront.net/.../-S897-f.webp`), encontrando imediatamente capas como *Capitão América E Os Vingadores #10* (`ACAPV010`), *Wolverine (2025) #10*, *O Espetacular Homem-Aranha (2025) #10* e *Batman/Superman #10*.
+- **Filtro Anti-Assinatura/Kit e `matchIssueNumber`:** bloqueio explícito de assinaturas (`SUB*`, `is_subscription: "1"`) e kits (`BUNDLE*`), remoção de percentuais (`"10% Desc."`) e prazos (`"6 Meses"`), exigência de `>= 2` palavras significativas quando o título possui várias palavras (evitando *Avante, Vingadores!* confundir *Capitão América E Os Vingadores*), suporte a `Vol. 10/28` e bônus/penalidade pelo atributo estruturado `number`.
+- **Bypass real de cache no recarregar (`frontend/src/services/scraper.js`, `App.jsx`):** `forceRefresh: true` (`nocache=1`) nos botões manuais de buscar/atualizar capa e alternativas, pulando `CLIENT_COVER_CACHE`, `COVER_CACHE` do servidor e hits antigos de `/catalog_editions`; timeouts ajustados (`5.5s` Panini / `10s–10.5s` cliente).
+
+### Added
+- **Enriquecimento Oficial Panini Brasil (`api/enrich-comic.js`):** novo conector `fetchPaniniMetadata` reaproveitando `queryPaniniProducts` para preencher sinopse oficial em PT-BR, ano, editora (`Panini`/`Panini Mangás`), ISBN, preço de capa e imagem oficial logo após busca exata por ISBN.
+- **Testes unitários Panini CloudFront:** 4 novos cenários em `scraperAndProxy.test.js` (48/48 testes passando em 9 arquivos).
+
 ## [2.2.0] - 2026-12-27
 
 ### Added

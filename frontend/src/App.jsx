@@ -1675,7 +1675,7 @@ export default function App() {
   };
 
   // Carregar todas as ocorrências de capas para uma edição
-  const loadAlternatives = async (comic, issueNum, customExcluded = []) => {
+  const loadAlternatives = async (comic, issueNum, customExcluded = [], forceRefresh = false) => {
     const key = `${comic.id}_${issueNum}`;
     setAlternativesMap(prev => ({
       ...prev,
@@ -1704,7 +1704,7 @@ export default function App() {
         ...customExcluded
       ]));
 
-      const result = await searchAllIssueCovers(comic, issueNum, allExcluded);
+      const result = await searchAllIssueCovers(comic, issueNum, allExcluded, { forceRefresh });
       setAlternativesMap(prev => ({
         ...prev,
         [key]: { loading: false, candidates: result.candidates || [] }
@@ -2011,7 +2011,7 @@ export default function App() {
 
       const allExcluded = Array.from(new Set([...(latestStart.rejectedCovers?.[issueNum] || []), ...otherCoverUrls]));
 
-      const res = await searchIssueCover(latestStart, issueNum, allExcluded);
+      const res = await searchIssueCover(latestStart, issueNum, allExcluded, { forceRefresh: true });
       const latestAfter = comicsRef.current.find(c => c.id === comic.id) || latestStart;
       if (latestAfter.issueCovers?.[issueNum] || latestAfter.manualCovers?.[issueNum]) {
         return;
@@ -2034,6 +2034,7 @@ export default function App() {
           if (!prev || prev.comic?.id !== comic.id || !freshComic) return prev;
           return { comic: freshComic, issueNum };
         });
+        loadAlternatives(freshComic || latestStart, issueNum, [], true);
       } else {
         alert('Nenhuma capa localizada nos servidores para esta edição.');
       }
@@ -4091,7 +4092,7 @@ export default function App() {
                     </span>
                     <button
                       type="button"
-                      onClick={() => loadAlternatives(viewingIssueDetail.comic, viewingIssueDetail.issueNum)}
+                      onClick={() => loadAlternatives(viewingIssueDetail.comic, viewingIssueDetail.issueNum, [], true)}
                       disabled={isLoadingAlts}
                       className="text-[10px] text-amber-400 hover:text-amber-300 font-semibold flex items-center gap-1 transition px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700"
                       title="Recarregar todas as capas encontradas"
@@ -4193,7 +4194,7 @@ export default function App() {
                       <div className="flex items-center justify-center gap-2 flex-wrap">
                         <button
                           type="button"
-                          onClick={() => loadAlternatives(viewingIssueDetail.comic, viewingIssueDetail.issueNum)}
+                          onClick={() => loadAlternatives(viewingIssueDetail.comic, viewingIssueDetail.issueNum, [], true)}
                           className="text-xs text-amber-400 hover:underline font-semibold"
                         >
                           Tentar novamente

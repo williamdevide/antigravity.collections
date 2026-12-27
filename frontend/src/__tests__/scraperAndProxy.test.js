@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { isAllowedProxyUrl } from '../../../api/image-proxy.js';
 import { parseRejectedUrls, isSafeHttpsUrl } from '../../../api/_lib/security.js';
 import { matchIssueNumber, scoreCandidate } from '../../../api/scrape-cover.js';
+import { extractPaniniCoverUrl, isPaniniSubscriptionOrBundle } from '../../../api/_lib/paniniGraphql.js';
 
 describe('segurança de proxy anti-SSRF e ranking do scraper v2.0.0', () => {
   it('bloqueia URLs internas, metadata AWS, HTTP inseguro e domínios fora da allowlist', () => {
@@ -58,5 +59,95 @@ describe('segurança de proxy anti-SSRF e ranking do scraper v2.0.0', () => {
 
     expect(scoreCandidate(official, 'Wolverine', 1)).toBeGreaterThan(scoreCandidate(usedListing, 'Wolverine', 1));
     expect(scoreCandidate(official, 'Wolverine', 1)).toBeGreaterThan(scoreCandidate(backCover, 'Wolverine', 1));
+  });
+
+  it('extrai cloudimage_base_image_full e fallback cloud_image JSON mesmo com placeholder da Panini (ACAPV010)', () => {
+    const cloudfrontUrl = 'https://d14d9vp3wdof84.cloudfront.net/image/589816272436/image_test_acapv010/-S897-f.webp';
+    const placeholderUrl = 'https://panini.com.br/media/catalog/product/placeholder/default/panini-placeholder.png';
+
+    const item = {
+      sku: 'ACAPV010',
+      name: 'Capitão América E Os Vingadores 10',
+      image: { url: placeholderUrl }
+    };
+    expect(extractPaniniCoverUrl(item, { cloudimage_base_image_full: cloudfrontUrl })).toBe(cloudfrontUrl);
+
+    const cloudJson = JSON.stringify([
+      { image: 'https://d14d9vp3wdof84.cloudfront.net/image/589816272436/image_test_acapv010/', main_image: true, position: 0 }
+    ]);
+    expect(extractPaniniCoverUrl(item, { cloud_image: cloudJson })).toBe(cloudfrontUrl);
+    expect(extractPaniniCoverUrl(item, {})).toBe('');
+  });
+
+  it('bloqueia assinaturas (SUB6612) e bundles em isPaniniSubscriptionOrBundle', () => {
+    expect(
+      isPaniniSubscriptionOrBundle(
+        {
+          sku: 'SUB6612',
+          name: 'Assinatura Capitão América E Os Vingadores - 6 Meses + 10% Desc.'
+        },
+        { is_subscription: '1' }
+      )
+    ).toBe(true);
+
+    expect(
+      isPaniniSubscriptionOrBundle({
+        __typename: 'BundleProduct',
+        sku: 'BUNDLE001',
+        name: 'Kit Capitão América E Os Vingadores'
+      })
+    ).toBe(true);
+
+    expect(
+      isPaniniSubscriptionOrBundle({
+        __typename: 'SimpleProduct',
+        sku: 'ACAPV010',
+        name: 'Capitão América E Os Vingadores 10',
+        is_subscription: '0'
+      })
+    ).toBe(false);
+  });
+
+  it('rejeita assinaturas com 10% Desc. e 6 Meses e casa Capitão América E Os Vingadores 10 em matchIssueNumber', () => {
+    expect(
+      matchIssueNumber(
+        'Assinatura Capitão América E Os Vingadores - 6 Meses + 10% Desc.',
+        'Capitão América E Os Vingadores',
+        10
+      )
+    ).toBe(false);
+
+    expect(
+      matchIssueNumber(
+        'Capitão América E Os Vingadores 10',
+        'Capitão América E Os Vingadores',
+        10
+      )
+    ).toBe(true);
+  });
+
+  it('prioriza Capitão América E Os Vingadores 10 (exactPaniniNumber) sobre Avante, Vingadores! Vol. 10/28', () => {
+    const exactPanini = {
+      title: 'Capitão América E Os Vingadores 10',
+      coverUrl: 'https://d14d9vp3wdof84.cloudfront.net/image/589816272436/image_test_acapv010/-S300-FWEBP',
+      source: 'Panini Brasil (GraphQL Oficial)',
+      year: 2025,
+      paniniNumber: 10,
+      exactPaniniNumber: true
+    };
+    const wrongCollection = {
+      title: 'Avante, Vingadores! (2022) Vol. 10/28',
+      coverUrl: 'https://d14d9vp3wdof84.cloudfront.net/image/589816272436/image_test_avante28/-S300-FWEBP',
+      source: 'Panini Brasil (GraphQL Oficial)',
+      year: 2022,
+      paniniNumber: 28,
+      exactPaniniNumber: false
+    };
+
+    expect(
+      scoreCandidate(exactPanini, 'Capitão América E Os Vingadores', 10)
+    ).toBeGreaterThan(
+      scoreCandidate(wrongCollection, 'Capitão América E Os Vingadores', 10)
+    );
   });
 });
