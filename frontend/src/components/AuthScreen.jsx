@@ -1,28 +1,21 @@
 import React, { useState, useEffect } from 'react';
-import { 
-  BookOpen, 
-  Mail, 
-  Lock, 
-  User, 
-  ArrowRight, 
-  CheckCircle, 
-  AlertCircle, 
-  Sparkles, 
-  Eye, 
-  EyeOff, 
+import {
+  Mail,
+  Lock,
+  User,
+  ArrowRight,
+  CheckCircle,
+  AlertCircle,
+  Eye,
+  EyeOff,
   Loader2,
-  ShieldCheck,
   Compass,
-  Copy,
-  Check,
-  ExternalLink,
-  AlertTriangle,
-  Globe
+  ShieldCheck
 } from 'lucide-react';
-import { 
-  loginWithEmail, 
-  registerWithEmail, 
-  loginWithGoogle, 
+import {
+  loginWithEmail,
+  registerWithEmail,
+  loginWithGoogle,
   loginWithGoogleRedirect,
   checkRedirectResult,
   resetPassword,
@@ -31,15 +24,13 @@ import {
 } from '../firebase';
 import { APP_NAME, APP_VERSION } from '../version';
 import AppLogo from './AppLogo';
+import LegalModal from './LegalModal';
 
 export default function AuthScreen({ onGuestLogin }) {
-  // Modos: 'login' | 'register' | 'forgot'
-  const [mode, setMode] = useState('login');
-
-  // Campos do formulário
+  const [mode, setMode] = useState('login'); // 'login' | 'register' | 'forgot'
   const [email, setEmail] = useState(() => {
     try {
-      return localStorage.getItem('hq_collections_remembered_email') || localStorage.getItem('hq_tracker_remembered_email') || '';
+      return localStorage.getItem('hq_collections_remembered_email') || '';
     } catch {
       return '';
     }
@@ -47,24 +38,21 @@ export default function AuthScreen({ onGuestLogin }) {
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [keepLoggedIn, setKeepLoggedIn] = useState(() => isKeepLoggedIn());
+  const [acceptedTerms, setAcceptedTerms] = useState(false); // Desmarcado por padrão (LGPD)
   const [showPassword, setShowPassword] = useState(false);
+  const [showRedirectOption, setShowRedirectOption] = useState(false);
+  const [legalModal, setLegalModal] = useState({ open: false, tab: 'privacy' });
 
-  // Estados de feedback
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
-  const [errorDetail, setErrorDetail] = useState(null);
-  const [copiedDomain, setCopiedDomain] = useState(false);
   const [successMsg, setSuccessMsg] = useState('');
 
-  // Processar resultado de autenticação por redirecionamento caso ocorra
   useEffect(() => {
     checkRedirectResult().catch((err) => {
-      console.warn('Erro ao processar retorno de redirect Google:', err);
       handleGoogleError(err);
     });
   }, []);
 
-  // Salva ou remove o e-mail lembrado
   const persistRememberEmail = (emailToRemember) => {
     try {
       if (keepLoggedIn && emailToRemember) {
@@ -73,65 +61,31 @@ export default function AuthScreen({ onGuestLogin }) {
         localStorage.removeItem('hq_collections_remembered_email');
         localStorage.removeItem('hq_tracker_remembered_email');
       }
-    } catch {
-      // Ignora erro de storage restrito
-    }
+    } catch {}
   };
 
-  // Tratamento Inteligente e Diagnóstico de Erros do Google Auth
   const handleGoogleError = (err) => {
-    console.warn('Erro ao autenticar com Google:', err);
     const code = err?.code || '';
-    const currentDomain = typeof window !== 'undefined' ? window.location.hostname : '';
-
-    if (code === 'auth/unauthorized-domain') {
-      setErrorMsg(`Domínio '${currentDomain}' não está autorizado no Firebase Authentication.`);
-      setErrorDetail({
-        type: 'unauthorized-domain',
-        domain: currentDomain,
-        code: code,
-        message: 'O Firebase bloqueou este domínio por segurança até que seja cadastrado no Console.'
-      });
-    } else if (code === 'auth/operation-not-allowed') {
-      setErrorMsg('O provedor de login do Google não está ativado no Firebase Console.');
-      setErrorDetail({
-        type: 'operation-not-allowed',
-        code: code,
-        message: 'Acesse o Firebase Console e ative o provedor Google na aba Sign-in method.'
-      });
-    } else if (code === 'auth/popup-blocked') {
-      setErrorMsg('A janela popup foi bloqueada pelo navegador.');
-      setErrorDetail({
-        type: 'popup-blocked',
-        code: code,
-        message: 'O navegador bloqueou a abertura do popup. Utilize o botão de redirecionamento.'
-      });
-    } else if (code === 'auth/popup-closed-by-user') {
-      setErrorMsg('A janela de login com o Google foi fechada antes de concluir.');
-      setErrorDetail(null);
-    } else if (code === 'auth/cancelled-popup-request') {
-      setErrorMsg('Operação de login com o Google cancelada.');
-      setErrorDetail(null);
+    if (code === 'auth/popup-blocked') {
+      setShowRedirectOption(true);
+      setErrorMsg('A janela de login foi bloqueada pelo navegador. Use o botão "Entrar via redirecionamento" abaixo.');
+    } else if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+      setErrorMsg('Login com Google cancelado antes da conclusão.');
+    } else if (code === 'auth/unauthorized-domain') {
+      setShowRedirectOption(true);
+      setErrorMsg('O acesso via Google não está disponível neste endereço no momento. Entre com e-mail e senha ou continue localmente.');
     } else {
-      setErrorMsg(err?.message || 'Falha ao autenticar com o Google.');
-      setErrorDetail({
-        type: 'generic',
-        code: code,
-        message: err?.message || 'Erro inesperado'
-      });
+      setErrorMsg('Não foi possível entrar com o Google agora. Tente novamente ou use e-mail e senha.');
     }
   };
 
-  // Login com Google via Popup
   const handleGoogleLogin = async () => {
     setErrorMsg('');
-    setErrorDetail(null);
     setSuccessMsg('');
     setLoading(true);
     try {
       await setAuthPersistence(keepLoggedIn);
       await loginWithGoogle();
-      // O listener onAuthChange atualizará a aplicação
     } catch (err) {
       handleGoogleError(err);
     } finally {
@@ -139,10 +93,8 @@ export default function AuthScreen({ onGuestLogin }) {
     }
   };
 
-  // Login com Google via Redirecionamento (Alternativa para mobile ou popup bloqueado)
   const handleGoogleRedirectLogin = async () => {
     setErrorMsg('');
-    setErrorDetail(null);
     setSuccessMsg('');
     setLoading(true);
     try {
@@ -154,17 +106,6 @@ export default function AuthScreen({ onGuestLogin }) {
     }
   };
 
-  const copyToClipboard = (text) => {
-    try {
-      navigator.clipboard.writeText(text);
-      setCopiedDomain(true);
-      setTimeout(() => setCopiedDomain(false), 2500);
-    } catch {
-      // Fallback
-    }
-  };
-
-  // Submissão do Formulário de E-mail
   const handleSubmit = async (e) => {
     e.preventDefault();
     setErrorMsg('');
@@ -176,30 +117,26 @@ export default function AuthScreen({ onGuestLogin }) {
       return;
     }
 
-    // Modo Recuperação de Senha
     if (mode === 'forgot') {
       setLoading(true);
       try {
         await resetPassword(cleanEmail);
-        setSuccessMsg(`Instruções de recuperação de senha foram enviadas para ${cleanEmail}. Verifique sua caixa de entrada.`);
-      } catch (err) {
-        console.warn('Erro no resetPassword:', err);
-        if (err.code === 'auth/user-not-found') {
-          setErrorMsg('Nenhuma conta encontrada com este e-mail.');
-        } else if (err.code === 'auth/invalid-email') {
-          setErrorMsg('O formato do e-mail é inválido.');
-        } else {
-          setErrorMsg('Não foi possível enviar o link de recuperação. Tente novamente mais tarde.');
-        }
+      } catch {
+        // Mensagem neutra contra enumeração de contas
       } finally {
         setLoading(false);
+        setSuccessMsg('Se houver uma conta associada a este e-mail, enviaremos as instruções de recuperação.');
       }
       return;
     }
 
-    // Validação de senha para Login e Cadastro
     if (!password || password.length < 6) {
       setErrorMsg('A senha deve conter no mínimo 6 caracteres.');
+      return;
+    }
+
+    if (mode === 'register' && !acceptedTerms) {
+      setErrorMsg('Para criar sua conta, aceite os Termos de Uso e a Política de Privacidade (LGPD).');
       return;
     }
 
@@ -209,23 +146,24 @@ export default function AuthScreen({ onGuestLogin }) {
       if (mode === 'login') {
         await loginWithEmail(cleanEmail, password);
         persistRememberEmail(cleanEmail);
-      } else if (mode === 'register') {
+      } else {
         const cleanName = displayName.trim() || cleanEmail.split('@')[0];
         await registerWithEmail(cleanEmail, password, cleanName);
         persistRememberEmail(cleanEmail);
       }
     } catch (err) {
-      console.warn('Erro na autenticação:', err);
-      if (err.code === 'auth/wrong-password' || err.code === 'auth/invalid-credential') {
-        setErrorMsg('E-mail ou senha incorretos. Verifique suas credenciais.');
-      } else if (err.code === 'auth/user-not-found') {
-        setErrorMsg('Usuário não cadastrado. Clique em "Cadastre-se" para criar sua conta.');
-      } else if (err.code === 'auth/email-already-in-use') {
-        setErrorMsg('Este e-mail já está em uso por outra conta.');
-      } else if (err.code === 'auth/weak-password') {
-        setErrorMsg('A senha escolhida é muito fraca. Utilize ao menos 6 caracteres.');
+      const code = err?.code || '';
+      if (code === 'auth/weak-password') {
+        setErrorMsg('Escolha uma senha mais forte com pelo menos 6 caracteres.');
+      } else if (code === 'auth/invalid-email') {
+        setErrorMsg('Formato de e-mail inválido.');
+      } else if (code === 'auth/too-many-requests') {
+        setErrorMsg('Muitas tentativas seguidas. Aguarde alguns minutos e tente novamente.');
+      } else if (mode === 'register') {
+        // Mensagem unificada sem vazar existência prévia da conta
+        setErrorMsg('Não foi possível concluir o cadastro com este e-mail. Se você já possui conta, tente entrar ou recuperar a senha.');
       } else {
-        setErrorMsg(err.message || 'Erro ao realizar login. Tente novamente.');
+        setErrorMsg('E-mail ou senha inválidos. Verifique os dados e tente novamente.');
       }
     } finally {
       setLoading(false);
@@ -233,268 +171,123 @@ export default function AuthScreen({ onGuestLogin }) {
   };
 
   return (
-    <div className="min-h-screen bg-[#070B14] flex flex-col justify-center items-center px-4 py-8 font-sans text-slate-100 relative overflow-hidden">
-      {/* Luzes de fundo decorativas */}
-      <div className="absolute top-1/4 -left-20 w-72 h-72 bg-amber-500/10 rounded-full blur-3xl pointer-events-none" />
-      <div className="absolute bottom-1/4 -right-20 w-80 h-80 bg-cyan-500/10 rounded-full blur-3xl pointer-events-none" />
-
-      <div className="w-full max-w-md z-10 space-y-6">
-        {/* Marca & Logo */}
-        <div className="text-center space-y-2">
-          <div className="inline-flex items-center justify-center mb-1">
-            <AppLogo size="lg" showGlow={true} />
+    <div className="min-h-screen bg-[var(--bg-app)] text-[var(--text-primary)] flex flex-col justify-center items-center px-4 py-10">
+      <div className="w-full max-w-md space-y-6">
+        {/* Marca */}
+        <div className="text-center space-y-2.5">
+          <div className="inline-flex items-center justify-center">
+            <AppLogo size="lg" />
           </div>
           <div className="flex items-center justify-center gap-2">
-            <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-white">
+            <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-[var(--text-primary)]">
               {APP_NAME}
             </h1>
-            <span className="text-xs font-mono font-bold px-2 py-0.5 rounded-md bg-slate-800 text-amber-400 border border-slate-700">
+            <span className="text-xs font-mono font-semibold px-2 py-0.5 rounded-md bg-[var(--bg-elevated)] text-[var(--accent)] border border-[var(--border-subtle)]">
               v{APP_VERSION}
             </span>
           </div>
-          <p className="text-xs sm:text-sm text-slate-400 max-w-xs mx-auto">
-            Seu acervo de HQs seguro na nuvem com capas automáticas da Panini
+          <p className="text-xs sm:text-sm text-[var(--text-secondary)] max-w-sm mx-auto">
+            Organize suas HQs, mangás e encadernados em um só lugar, com busca automática de capas e sincronização na nuvem.
           </p>
         </div>
 
-        {/* Card Principal */}
-        <div className="bg-[#0D1527]/90 border border-slate-800/90 rounded-3xl p-6 sm:p-7 shadow-2xl backdrop-blur-md space-y-5">
-          {/* Seletor de Abas (Login / Cadastro) */}
-          {mode !== 'forgot' && (
-            <div className="grid grid-cols-2 p-1 bg-slate-950/70 border border-slate-800 rounded-xl text-xs font-bold">
+        {/* Card de Autenticação */}
+        <div className="surface-card border border-[var(--border-subtle)] rounded-2xl p-6 shadow-xl space-y-5">
+          <div className="flex border-b border-[var(--border-subtle)]">
+            {[
+              { id: 'login', label: 'Entrar' },
+              { id: 'register', label: 'Criar conta' }
+            ].map(tab => (
               <button
+                key={tab.id}
                 type="button"
-                onClick={() => { setMode('login'); setErrorMsg(''); setSuccessMsg(''); }}
-                className={`py-2 rounded-lg transition ${
-                  mode === 'login'
-                    ? 'bg-amber-500 text-slate-950 shadow'
-                    : 'text-slate-400 hover:text-white'
+                onClick={() => { setMode(tab.id); setErrorMsg(''); setSuccessMsg(''); }}
+                className={`flex-1 min-h-[42px] text-xs font-bold border-b-2 transition ${
+                  mode === tab.id
+                    ? 'border-[var(--accent)] text-[var(--text-primary)]'
+                    : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
-                Entrar
+                {tab.label}
               </button>
-              <button
-                type="button"
-                onClick={() => { setMode('register'); setErrorMsg(''); setSuccessMsg(''); }}
-                className={`py-2 rounded-lg transition ${
-                  mode === 'register'
-                    ? 'bg-amber-500 text-slate-950 shadow'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                Criar Conta
-              </button>
-            </div>
-          )}
+            ))}
+          </div>
 
-          {/* Botão de Autenticação com o Google */}
-          {mode !== 'forgot' && (
-            <div className="space-y-4">
-              <button
-                type="button"
-                onClick={handleGoogleLogin}
-                disabled={loading}
-                className="w-full flex items-center justify-center gap-3 py-3 px-4 rounded-xl bg-white hover:bg-slate-100 text-slate-900 font-bold text-xs sm:text-sm transition shadow-md active:scale-98 cursor-pointer disabled:opacity-50"
-              >
-                {/* SVG Oficial Google */}
-                <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24">
-                  <path
-                    fill="#4285F4"
-                    d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
-                  />
-                  <path
-                    fill="#34A853"
-                    d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
-                  />
-                  <path
-                    fill="#FBBC05"
-                    d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
-                  />
-                  <path
-                    fill="#EA4335"
-                    d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
-                  />
-                </svg>
-                <span>Entrar com Conta Google</span>
-              </button>
-
-              <div className="relative flex items-center justify-center">
-                <div className="border-t border-slate-800 w-full" />
-                <span className="bg-[#0D1527] px-3 text-[11px] text-slate-500 uppercase tracking-wider font-semibold">
-                  ou com seu e-mail
-                </span>
-                <div className="border-t border-slate-800 w-full" />
-              </div>
-            </div>
-          )}
-
-          {/* Alertas de Erro ou Sucesso */}
           {errorMsg && (
-            <div className="space-y-2">
-              <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs flex items-center justify-between gap-2 animate-shake">
-                <div className="flex items-center gap-2 min-w-0">
-                  <AlertCircle className="w-4 h-4 shrink-0 text-rose-400" />
-                  <span className="truncate">{errorMsg}</span>
-                </div>
-                {errorDetail?.code && (
-                  <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-rose-950 border border-rose-800 text-rose-300 shrink-0">
-                    {errorDetail.code}
-                  </span>
-                )}
-              </div>
-
-              {/* Caixa de Diagnóstico Inteligente para Domínio Não Autorizado na Vercel */}
-              {errorDetail?.type === 'unauthorized-domain' && (
-                <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/40 text-amber-200 text-xs space-y-3 animate-fadeIn">
-                  <div className="flex items-start gap-2.5">
-                    <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
-                    <div className="space-y-1">
-                      <h4 className="font-bold text-white text-xs">
-                        Como liberar o login no seu domínio da Vercel:
-                      </h4>
-                      <p className="text-[11px] text-amber-300/90 leading-relaxed">
-                        O Firebase exige que o endereço onde a aplicação está rodando esteja na lista de domínios autorizados.
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="p-2.5 rounded-xl bg-slate-950/80 border border-amber-500/30 flex items-center justify-between gap-2">
-                    <div className="min-w-0">
-                      <span className="text-[10px] text-slate-400 block font-mono">Domínio Atual:</span>
-                      <span className="text-xs font-mono font-bold text-white truncate block">
-                        {errorDetail.domain || window.location.hostname}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => copyToClipboard(errorDetail.domain || window.location.hostname)}
-                      className="px-2.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-[11px] flex items-center gap-1 transition shrink-0 active:scale-95 cursor-pointer"
-                    >
-                      {copiedDomain ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                      <span>{copiedDomain ? 'Copiado!' : 'Copiar'}</span>
-                    </button>
-                  </div>
-
-                  <div className="space-y-1.5 text-[11px] text-slate-300">
-                    <p className="font-semibold text-white">Passo a passo no Firebase Console:</p>
-                    <ol className="list-decimal list-inside space-y-1 text-slate-300">
-                      <li>Acesse <b>Authentication &gt; Settings &gt; Authorized domains</b>.</li>
-                      <li>Clique em <b>Add domain</b> (Adicionar domínio).</li>
-                      <li>Cole <code className="bg-slate-900 px-1 py-0.5 rounded text-amber-300 font-mono">{errorDetail.domain || window.location.hostname}</code> (ou simplesmente <code className="bg-slate-900 px-1 py-0.5 rounded text-amber-300 font-mono">vercel.app</code>).</li>
-                      <li>Clique em <b>Save</b>. Pronto! O login com Google passará a funcionar imediatamente.</li>
-                    </ol>
-                  </div>
-
-                  <a
-                    href="https://console.firebase.google.com/project/antigravitycollections/authentication/settings"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 border border-amber-500/40 text-amber-300 font-bold text-[11px] transition shadow-sm cursor-pointer"
-                  >
-                    <span>Abrir Configurações do Firebase Console</span>
-                    <ExternalLink className="w-3.5 h-3.5" />
-                  </a>
-                </div>
-              )}
-
-              {/* Opção de Redirecionamento quando popup é bloqueado */}
-              {errorDetail?.type === 'popup-blocked' && (
-                <div className="p-3.5 rounded-2xl bg-cyan-500/10 border border-cyan-500/40 text-cyan-200 text-xs space-y-2.5 animate-fadeIn">
-                  <p className="text-[11px] text-cyan-300">
-                    Seu navegador impediu a abertura da janela popup. Você pode autenticar por redirecionamento direto de página:
-                  </p>
-                  <button
-                    type="button"
-                    onClick={handleGoogleRedirectLogin}
-                    className="w-full py-2 px-3 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer"
-                  >
-                    <span>Entrar por Redirecionamento</span>
-                    <ArrowRight className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              )}
+            <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-500 text-xs flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{errorMsg}</span>
             </div>
           )}
+
           {successMsg && (
-            <div className="p-3 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs flex items-center gap-2">
-              <CheckCircle className="w-4 h-4 shrink-0 text-emerald-400" />
+            <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-[var(--status-success)] text-xs flex items-start gap-2">
+              <CheckCircle className="w-4 h-4 shrink-0 mt-0.5" />
               <span>{successMsg}</span>
             </div>
           )}
 
-          {/* Formulário */}
-          <form onSubmit={handleSubmit} className="space-y-4">
+          <form onSubmit={handleSubmit} className="space-y-3.5">
             {mode === 'register' && (
-              <div className="space-y-1.5">
-                <label className="text-xs text-slate-400 font-medium block">
-                  Nome Completo ou Apelido
-                </label>
+              <div className="space-y-1">
+                <label className="text-[11px] font-semibold text-[var(--text-secondary)]">Nome</label>
                 <div className="relative">
-                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-500">
-                    <User className="w-4 h-4" />
-                  </div>
+                  <User className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
                     value={displayName}
                     onChange={(e) => setDisplayName(e.target.value)}
-                    placeholder="Ex: Stan Lee"
-                    className="w-full bg-slate-950/80 border border-slate-800 rounded-xl pl-9 pr-3 py-2.5 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-amber-500 focus:ring-1 focus:ring-amber-500 transition"
+                    placeholder="Como quer ser chamado"
+                    className="w-full min-h-[44px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] rounded-xl pl-9 pr-3 text-xs text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
                   />
                 </div>
               </div>
             )}
 
-            <div className="space-y-1.5">
-              <label className="text-xs text-slate-400 font-medium block">
-                Endereço de E-mail
-              </label>
+            <div className="space-y-1">
+              <label className="text-[11px] font-semibold text-[var(--text-secondary)]">E-mail</label>
               <div className="relative">
-                <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-500">
-                  <Mail className="w-4 h-4" />
-                </div>
+                <Mail className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="email"
-                  required
+                  autoComplete="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="seu.email@exemplo.com"
-                  className="w-full bg-slate-950/80 border border-slate-800 rounded-xl pl-9 pr-3 py-2.5 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-amber-500 focus:ring-1 focus:ring-amber-500 transition"
+                  placeholder="voce@exemplo.com"
+                  className="w-full min-h-[44px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] rounded-xl pl-9 pr-3 text-xs text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
                 />
               </div>
             </div>
 
             {mode !== 'forgot' && (
-              <div className="space-y-1.5">
+              <div className="space-y-1">
                 <div className="flex items-center justify-between">
-                  <label className="text-xs text-slate-400 font-medium block">
-                    Senha
-                  </label>
+                  <label className="text-[11px] font-semibold text-[var(--text-secondary)]">Senha</label>
                   {mode === 'login' && (
                     <button
                       type="button"
                       onClick={() => { setMode('forgot'); setErrorMsg(''); setSuccessMsg(''); }}
-                      className="text-[11px] text-amber-400 hover:text-amber-300 transition"
+                      className="text-[11px] text-[var(--accent)] hover:underline font-medium"
                     >
-                      Esqueceu a senha?
+                      Esqueci minha senha
                     </button>
                   )}
                 </div>
                 <div className="relative">
-                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-500">
-                    <Lock className="w-4 h-4" />
-                  </div>
+                  <Lock className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
                     type={showPassword ? 'text' : 'password'}
-                    required
+                    autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Mínimo 6 caracteres"
-                    className="w-full bg-slate-950/80 border border-slate-800 rounded-xl pl-9 pr-9 py-2.5 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-amber-500 focus:ring-1 focus:ring-amber-500 transition"
+                    placeholder="Mínimo de 6 caracteres"
+                    className="w-full min-h-[44px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] rounded-xl pl-9 pr-10 text-xs text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
                   />
                   <button
                     type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    className="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-500 hover:text-slate-300"
+                    onClick={() => setShowPassword(v => !v)}
+                    aria-label="Mostrar ou ocultar senha"
+                    className="absolute right-1.5 top-1/2 -translate-y-1/2 min-w-[36px] min-h-[36px] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                   >
                     {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
@@ -502,44 +295,61 @@ export default function AuthScreen({ onGuestLogin }) {
               </div>
             )}
 
-            {mode === 'login' && (
-              <div className="flex items-center justify-between text-xs pt-1">
-                <label className="flex items-center gap-2 cursor-pointer text-slate-300 select-none">
-                  <input
-                    type="checkbox"
-                    checked={keepLoggedIn}
-                    onChange={(e) => setKeepLoggedIn(e.target.checked)}
-                    className="rounded bg-slate-950 border-slate-700 text-amber-500 focus:ring-amber-500"
-                  />
-                  <span>Manter usuário conectado</span>
-                </label>
-              </div>
+            {mode !== 'forgot' && (
+              <label className="flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={keepLoggedIn}
+                  onChange={(e) => setKeepLoggedIn(e.target.checked)}
+                  className="w-4 h-4 rounded accent-[var(--accent)]"
+                />
+                <span>Manter conectado neste dispositivo</span>
+              </label>
+            )}
+
+            {mode === 'register' && (
+              <label className="flex items-start gap-2 text-[11px] text-[var(--text-secondary)] cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={acceptedTerms}
+                  onChange={(e) => setAcceptedTerms(e.target.checked)}
+                  className="w-4 h-4 mt-0.5 rounded accent-[var(--accent)] shrink-0"
+                />
+                <span>
+                  Li e aceito os{' '}
+                  <button
+                    type="button"
+                    onClick={() => setLegalModal({ open: true, tab: 'terms' })}
+                    className="text-[var(--accent)] font-semibold hover:underline"
+                  >
+                    Termos de Uso
+                  </button>{' '}
+                  e a{' '}
+                  <button
+                    type="button"
+                    onClick={() => setLegalModal({ open: true, tab: 'privacy' })}
+                    className="text-[var(--accent)] font-semibold hover:underline"
+                  >
+                    Política de Privacidade (LGPD)
+                  </button>
+                  .
+                </span>
+              </label>
             )}
 
             <button
               type="submit"
               disabled={loading}
-              className="w-full py-3 rounded-xl bg-gradient-to-r from-amber-500 to-amber-400 hover:from-amber-400 hover:to-amber-300 text-slate-950 font-bold text-xs sm:text-sm transition shadow-lg shadow-amber-500/20 flex items-center justify-center gap-2 active:scale-98 cursor-pointer disabled:opacity-50"
+              className="w-full min-h-[46px] rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-bold flex items-center justify-center gap-2 transition disabled:opacity-60"
             >
               {loading ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>Aguarde...</span>
-                </>
-              ) : mode === 'login' ? (
-                <>
-                  <span>Entrar no {APP_NAME}</span>
-                  <ArrowRight className="w-4 h-4" />
-                </>
-              ) : mode === 'register' ? (
-                <>
-                  <span>Criar Minha Conta</span>
-                  <Sparkles className="w-4 h-4" />
-                </>
+                <Loader2 className="w-4 h-4 animate-spin" />
               ) : (
                 <>
-                  <span>Enviar Link de Recuperação</span>
-                  <Mail className="w-4 h-4" />
+                  <span>
+                    {mode === 'login' ? 'Entrar' : mode === 'register' ? 'Criar minha estante' : 'Enviar link'}
+                  </span>
+                  <ArrowRight className="w-4 h-4" />
                 </>
               )}
             </button>
@@ -548,29 +358,92 @@ export default function AuthScreen({ onGuestLogin }) {
               <button
                 type="button"
                 onClick={() => { setMode('login'); setErrorMsg(''); setSuccessMsg(''); }}
-                className="w-full text-center text-xs text-slate-400 hover:text-white transition pt-2 block"
+                className="w-full min-h-[40px] text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
               >
-                Voltar para o Login
+                Voltar para o login
               </button>
             )}
           </form>
+
+          {mode !== 'forgot' && (
+            <>
+              <div className="relative flex items-center">
+                <div className="flex-1 border-t border-[var(--border-subtle)]" />
+                <span className="px-3 text-[10px] font-medium uppercase tracking-wider text-[var(--text-muted)]">ou</span>
+                <div className="flex-1 border-t border-[var(--border-subtle)]" />
+              </div>
+
+              <div className="space-y-2">
+                <button
+                  type="button"
+                  onClick={handleGoogleLogin}
+                  disabled={loading}
+                  className="w-full min-h-[44px] rounded-xl bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] text-xs font-bold flex items-center justify-center gap-2.5 transition disabled:opacity-50"
+                >
+                  <svg className="w-4 h-4" viewBox="0 0 24 24">
+                    <path fill="#4285F4" d="M23.745 12.27c0-.79-.07-1.54-.19-2.27h-11.3v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"/>
+                    <path fill="#34A853" d="M12.255 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96h-3.98v3.09C3.515 21.3 7.565 24 12.255 24z"/>
+                    <path fill="#FBBC05" d="M5.525 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62h-3.98a11.86 11.86 0 000 10.76l3.98-3.09z"/>
+                    <path fill="#EA4335" d="M12.255 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C18.205 1.19 15.495 0 12.255 0c-4.69 0-8.74 2.7-10.71 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"/>
+                  </svg>
+                  <span>Continuar com Google</span>
+                </button>
+
+                {showRedirectOption && (
+                  <button
+                    type="button"
+                    onClick={handleGoogleRedirectLogin}
+                    disabled={loading}
+                    className="w-full min-h-[40px] rounded-xl border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] text-xs font-semibold transition"
+                  >
+                    Entrar com Google via redirecionamento
+                  </button>
+                )}
+
+                {onGuestLogin && (
+                  <button
+                    type="button"
+                    onClick={onGuestLogin}
+                    className="w-full min-h-[40px] rounded-xl text-[var(--text-secondary)] hover:text-[var(--text-primary)] text-xs font-medium flex items-center justify-center gap-1.5 transition"
+                  >
+                    <Compass className="w-3.5 h-3.5" />
+                    <span>Explorar localmente (sem conta)</span>
+                  </button>
+                )}
+              </div>
+            </>
+          )}
         </div>
 
-        {/* Modo Visitante Local / Fallback */}
-        {onGuestLogin && (
-          <div className="text-center pt-2">
+        {/* Rodapé discreto LGPD & Marca */}
+        <div className="text-center space-y-1.5 text-[11px] text-[var(--text-muted)]">
+          <div className="flex items-center justify-center gap-1.5">
+            <ShieldCheck className="w-3.5 h-3.5 text-[var(--status-success)]" />
             <button
               type="button"
-              onClick={onGuestLogin}
-              className="text-xs text-slate-500 hover:text-amber-400 transition flex items-center justify-center gap-1.5 mx-auto"
+              onClick={() => setLegalModal({ open: true, tab: 'privacy' })}
+              className="hover:text-[var(--text-primary)] hover:underline"
             >
-              <Compass className="w-3.5 h-3.5" />
-              <span>Acessar temporariamente como Convidado Local</span>
+              Privacidade LGPD
+            </button>
+            <span>•</span>
+            <button
+              type="button"
+              onClick={() => setLegalModal({ open: true, tab: 'terms' })}
+              className="hover:text-[var(--text-primary)] hover:underline"
+            >
+              Termos de Uso
             </button>
           </div>
-        )}
+          <p className="font-mono text-[10px]">Milkfed Devs &amp;&amp; Reqs Lords</p>
+        </div>
       </div>
+
+      <LegalModal
+        isOpen={legalModal.open}
+        initialTab={legalModal.tab}
+        onClose={() => setLegalModal(prev => ({ ...prev, open: false }))}
+      />
     </div>
   );
 }
-

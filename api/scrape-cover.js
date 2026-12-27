@@ -1,10 +1,21 @@
 /**
  * Vercel Serverless Function: /api/scrape-cover
- * Robô híbrido de alta performance para busca e curadoria de capas de HQs:
- * 1. Panini Brasil oficial (panini.com.br) com priorização estrita de título exato
- * 2. Multi-Wiki Fandom internacional com tradução dinâmica via Wikipédia/Wikidata
- * 3. OpenLibrary fallback global
+ * Motor híbrido comercial v2.0.0 para busca e curadoria de capas de HQs e Mangás:
+ * 1. Panini Brasil oficial via Magento 2 GraphQL (POST https://panini.com.br/graphql) — contorna bloqueio HTML Fastly 403
+ * 2. Mercado Livre Catalog API (MLB1196 oficial — evita anúncios usados)
+ * 3. Conectores comerciais plugáveis via .env: Metron.cloud, Brave Search API, Serper.dev
+ * 4. Google Books API (suporta GOOGLE_BOOKS_API_KEY para evitar HTTP 429)
+ * 5. Multi-Wiki Fandom (Top 2 universos relevantes) com tradução dinâmica PT-BR ➔ EN
+ *
+ * Segurança: CORS allowlist, validação de input, rate limiting e JWT opcional/configurável.
  */
+
+import {
+  applyCorsHeaders,
+  guardApiRequest,
+  parseRejectedUrls,
+  sanitizeQueryText
+} from './_lib/security.js';
 
 const TITLE_MAP = {
   // DC Comics & Vertigo
@@ -15,40 +26,28 @@ const TITLE_MAP = {
   'livros da magia': 'The Books of Magic',
   'patrulha do destino': 'Doom Patrol',
   'monstro do pantano': 'Swamp Thing',
-  'monstro do pântano': 'Swamp Thing',
   'homem animal': 'Animal Man',
   'homem-animal': 'Animal Man',
   'esquadrao suicida': 'Suicide Squad',
-  'esquadrão suicida': 'Suicide Squad',
   'novos titas': 'Teen Titans',
-  'novos titãs': 'Teen Titans',
   'titas': 'Titans',
-  'titãs': 'Titans',
   'asa noturna': 'Nightwing',
   'capuz vermelho': 'Red Hood',
   'mulher gato': 'Catwoman',
   'mulher-gato': 'Catwoman',
   'gaviao negro': 'Hawkman',
-  'gavião negro': 'Hawkman',
   'mulher gaviao': 'Hawkgirl',
-  'mulher gavião': 'Hawkgirl',
   'sociedade da justica': 'Justice Society of America',
-  'sociedade da justiça': 'Justice Society of America',
   'legiao dos super-herois': 'Legion of Super-Heroes',
-  'legião dos super-heróis': 'Legion of Super-Heroes',
   'aves de rapina': 'Birds of Prey',
   'fabulas': 'Fables',
-  'fábulas': 'Fables',
   'hellblazer': 'John Constantine, Hellblazer',
   'sandman': 'The Sandman',
   'lucifer': 'Lucifer',
-  'lúcifer': 'Lucifer',
   'preacher': 'Preacher',
   'transmetropolitan': 'Transmetropolitan',
   'y o ultimo homem': 'Y: The Last Man',
-  'y o último homem': 'Y: The Last Man',
   'liga da justica': 'Justice League',
-  'liga da justiça': 'Justice League',
   'mulher-maravilha': 'Wonder Woman',
   'mulher maravilha': 'Wonder Woman',
   'arqueiro verde': 'Green Arrow',
@@ -61,78 +60,73 @@ const TITLE_MAP = {
   'a morte do superman': 'The Death of Superman',
   'o retorno do superman': 'The Return of Superman',
   'reino do amanha': 'Kingdom Come',
-  'reino do amanhã': 'Kingdom Come',
   'ponto de ignicao': 'Flashpoint',
-  'ponto de ignição': 'Flashpoint',
   'crise nas infinitas terras': 'Crisis on Infinite Earths',
   'crise infinita': 'Infinite Crisis',
   'crise final': 'Final Crisis',
   'asilo arkham': 'Arkham Asylum',
 
-  // Star Wars & Jeffrey Brown
+  // Star Wars
   'star wars a princesinha de vader': "Vader's Little Princess",
-  'starwars a princesinha de vader': "Vader's Little Princess",
   'a princesinha de vader': "Vader's Little Princess",
   'princesinha de vader': "Vader's Little Princess",
   'star wars darth vader e filho': 'Darth Vader and Son',
-  'starwars darth vader e filho': 'Darth Vader and Son',
   'darth vader e filho': 'Darth Vader and Son',
   'boa noite darth vader': 'Goodnight Darth Vader',
   'doutora aphra': 'Doctor Aphra',
-  'star wars doutora aphra': 'Star Wars: Doctor Aphra',
   'imperio despedacado': 'Shattered Empire',
-  'star wars imperio despedacado': 'Star Wars: Shattered Empire',
 
   // Marvel
   'homem-aranha': 'Spider-Man',
   'homem aranha': 'Spider-Man',
   'o espetacular homem-aranha': 'The Amazing Spider-Man',
-  'o espetacular homem aranha': 'The Amazing Spider-Man',
   'vingadores': 'Avengers',
   'os vingadores': 'Avengers',
   'homem de ferro': 'Iron Man',
   'capitao america': 'Captain America',
-  'capitão américa': 'Captain America',
   'quarteto fantastico': 'Fantastic Four',
-  'quarteto fantástico': 'Fantastic Four',
   'demolidor': 'Daredevil',
   'novissima wolverine': 'All-New Wolverine',
-  'novíssima wolverine': 'All-New Wolverine',
   'justiceiro': 'The Punisher',
-  'o justiceiro': 'The Punisher',
   'gaviao arqueiro': 'Hawkeye',
-  'gavião arqueiro': 'Hawkeye',
   'viuva negra': 'Black Widow',
-  'viúva negra': 'Black Widow',
   'feiticeira escarlate': 'Scarlet Witch',
   'pantera negra': 'Black Panther',
   'cavaleiro da lua': 'Moon Knight',
   'motoqueiro fantasma': 'Ghost Rider',
   'guerra civil': 'Civil War',
   'guerras secretas': 'Secret Wars',
-  'guerra secreta': 'Secret War',
   'desafio infinito': 'Infinity Gauntlet',
   'guerra infinita': 'Infinity War',
-  'cruzada infinita': 'Infinity Crusade',
   'dinastia m': 'House of M',
   'velho logan': 'Old Man Logan',
 
-  // Image & Outros
+  // Image, Mangás & Outros
   'mortos-vivos': 'The Walking Dead',
-  'os mortos vivos': 'The Walking Dead',
   'invencivel': 'Invincible',
-  'invencível': 'Invincible',
   'tartarugas ninja': 'Teenage Mutant Ninja Turtles',
-  'as tartarugas ninja': 'Teenage Mutant Ninja Turtles',
   'tio patinhas': 'Uncle Scrooge',
-  'pato donald': 'Donald Duck'
+  'pato donald': 'Donald Duck',
+  'ataque dos titas': 'Attack on Titan',
+  'cavaleiros do zodiaco': 'Saint Seiya',
+  'diario de uma apotecaria': 'The Apothecary Diaries'
 };
 
 const DYNAMIC_TITLE_CACHE = new Map();
+const COVER_CACHE = new Map();
+const CACHE_TTL_MS = 10 * 60 * 1000;
 
-function getEnglishTitle(title) {
+function normalizeText(value = '') {
+  return String(value || '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+}
+
+export function getEnglishTitle(title) {
   if (!title) return '';
-  const norm = title.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[:\-]/g, ' ').replace(/\s+/g, ' ');
+  const norm = normalizeText(title).replace(/[:\-]/g, ' ').replace(/\s+/g, ' ');
   if (TITLE_MAP[norm]) return TITLE_MAP[norm];
   if (DYNAMIC_TITLE_CACHE.has(norm)) return DYNAMIC_TITLE_CACHE.get(norm);
   for (const [k, v] of Object.entries(TITLE_MAP)) {
@@ -144,21 +138,22 @@ function getEnglishTitle(title) {
 async function resolveEnglishTitle(title) {
   if (!title) return '';
   const syncMatch = getEnglishTitle(title);
-  if (syncMatch && syncMatch !== title) {
-    return syncMatch;
-  }
+  if (syncMatch && syncMatch !== title) return syncMatch;
 
-  const norm = title.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[:\-]/g, ' ').replace(/\s+/g, ' ');
-  if (DYNAMIC_TITLE_CACHE.has(norm)) {
-    return DYNAMIC_TITLE_CACHE.get(norm);
-  }
+  const norm = normalizeText(title).replace(/[:\-]/g, ' ').replace(/\s+/g, ' ');
+  if (DYNAMIC_TITLE_CACHE.has(norm)) return DYNAMIC_TITLE_CACHE.get(norm);
 
   try {
-    const cleanSearch = title.replace(/\b(especial|minisserie|minissérie|colecao|coleção|mensal|hq|livro|edicao|edição|vol(?:ume|\.)?\s*\d+)\b/gi, '').trim();
+    const cleanSearch = title
+      .replace(/\b(especial|minisserie|minissérie|colecao|coleção|mensal|manga|mangá|encadernado|omnibus|box|hq|livro|edicao|edição|vol(?:ume|\.)?\s*\d+)\b/gi, '')
+      .trim();
     const searchUrl = `https://pt.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(cleanSearch || title)}&format=json`;
     const controller = new AbortController();
-    const tid = setTimeout(() => controller.abort(), 2500);
-    const searchResp = await fetch(searchUrl, { signal: controller.signal, headers: { 'User-Agent': 'Mozilla/5.0' } });
+    const tid = setTimeout(() => controller.abort(), 2200);
+    const searchResp = await fetch(searchUrl, {
+      signal: controller.signal,
+      headers: { 'User-Agent': 'HQCollections/2.0 (https://milkfed.dev)' }
+    });
     clearTimeout(tid);
 
     if (searchResp.ok) {
@@ -167,160 +162,190 @@ async function resolveEnglishTitle(title) {
       if (topPage) {
         const langUrl = `https://pt.wikipedia.org/w/api.php?action=query&prop=langlinks&lllang=en&titles=${encodeURIComponent(topPage)}&format=json`;
         const lController = new AbortController();
-        const lTid = setTimeout(() => lController.abort(), 2500);
-        const langResp = await fetch(langUrl, { signal: lController.signal, headers: { 'User-Agent': 'Mozilla/5.0' } });
+        const lTid = setTimeout(() => lController.abort(), 2200);
+        const langResp = await fetch(langUrl, {
+          signal: lController.signal,
+          headers: { 'User-Agent': 'HQCollections/2.0 (https://milkfed.dev)' }
+        });
         clearTimeout(lTid);
 
         if (langResp.ok) {
           const langData = await langResp.json();
-          const pages = langData?.query?.pages || {};
-          const pageObj = Object.values(pages)[0];
+          const pageObj = Object.values(langData?.query?.pages || {})[0];
           const engLink = pageObj?.langlinks?.[0]?.['*'];
           if (engLink) {
-            const cleanedEng = engLink.replace(/\s*\((?:comics|comic\s+book|limited\s+series|character|graphic\s+novel)\)$/i, '').trim();
+            const cleanedEng = engLink
+              .replace(/\s*\((?:comics|comic\s+book|limited\s+series|character|graphic\s+novel|manga)\)$/i, '')
+              .trim();
             DYNAMIC_TITLE_CACHE.set(norm, cleanedEng);
             return cleanedEng;
           }
         }
       }
     }
-  } catch {}
+  } catch {
+    // Silencioso: fallback mantém título original
+  }
 
   DYNAMIC_TITLE_CACHE.set(norm, title);
   return title;
 }
 
-function matchIssueNumber(title, comicOrIssue, maybeIssue) {
+/**
+ * Valida correspondência estrita de HQ e número de edição (inclui Mangás: Vol/Tomo/Livro/Parte).
+ */
+export function matchIssueNumber(title, comicOrIssue, maybeIssue) {
   const comicName = maybeIssue !== undefined ? comicOrIssue : '';
   const issueNum = maybeIssue !== undefined ? maybeIssue : comicOrIssue;
 
   if (!title) return false;
   const num = parseInt(issueNum, 10);
-  if (isNaN(num)) return false;
+  if (Number.isNaN(num)) return false;
 
-  const normTitle = title.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-  const normComic = comicName ? comicName.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '') : '';
+  const normTitle = normalizeText(title);
+  const normComic = comicName ? normalizeText(comicName) : '';
 
   if (normComic) {
-    const stopWords = new Set(['star', 'wars', 'starwars', 'the', 'hq', 'revista', 'livro', 'edicao', 'especial', 'volume', 'comic', 'comics', 'marvel', 'dc', 'de', 'da', 'do', 'das', 'dos', 'a', 'o', 'as', 'os', 'e', 'em', 'para', 'com']);
+    const stopWords = new Set([
+      'star', 'wars', 'starwars', 'the', 'hq', 'revista', 'livro', 'edicao',
+      'especial', 'volume', 'comic', 'comics', 'marvel', 'dc', 'manga',
+      'de', 'da', 'do', 'das', 'dos', 'a', 'o', 'as', 'os', 'e', 'em', 'para', 'com'
+    ]);
     const comicWords = normComic.split(/[^a-z0-9]+/).filter(w => w.length > 2 && !stopWords.has(w));
     if (comicWords.length > 0) {
-      const engMapped = getEnglishTitle(normComic).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+      const engMapped = normalizeText(getEnglishTitle(normComic));
       const engWords = engMapped.split(/[^a-z0-9]+/).filter(w => w.length > 2 && !stopWords.has(w));
       const hasMatch = comicWords.some(w => normTitle.includes(w)) || engWords.some(w => normTitle.includes(w));
-      if (!hasMatch) {
-        return false;
-      }
+      if (!hasMatch) return false;
     }
   }
 
+  // Isola anos de 4 dígitos para não confundir (2025) com edição #2025
   const withoutYears = normTitle.replace(/\b(19\d{2}|20[0-3]\d)\b/g, ' ');
 
-  const fandomVolMatch = withoutYears.match(/\bvol(?:ume|\.)?\s+(\d+)\s+(\d+)\b/i);
-  if (fandomVolMatch) {
-    const pageIssue = parseInt(fandomVolMatch[2], 10);
-    return pageIssue === num;
+  // Intervalo explícito (ex.: "#1-5" ou "vol 1 a 3")
+  const rangeMatch = withoutYears.match(/\b0*(\d+)\s*(?:-|a|at[eé])\s*0*(\d+)\b/i);
+  if (rangeMatch && !withoutYears.includes(`#${num}`)) {
+    const start = parseInt(rangeMatch[1], 10);
+    const end = parseInt(rangeMatch[2], 10);
+    if (start < end && end - start <= 10 && num >= start && num <= end) {
+      // Aceita apenas se for a primeira edição ou não houver número isolado conflitante
+      return num === start;
+    }
   }
 
-  const volMatch = withoutYears.match(/\bvol(?:ume|\.)?\s*(\d+)\b/i);
+  // Padrão Fandom: "Wolverine Vol 8 2" (volume 8, edição 2)
+  const fandomVolMatch = withoutYears.match(/\bvol(?:ume|\.)?\s+(\d+)\s+(\d+)\b/i);
+  if (fandomVolMatch) {
+    return parseInt(fandomVolMatch[2], 10) === num;
+  }
+
+  // Padrão Panini BR e Mangás: "Vol. 16", "Tomo 3", "Livro 2", "Ed. 04", "Nº 5"
+  const volMatch = withoutYears.match(/\b(?:vol(?:ume|\.)?|tomo|livro|ed(?:icao|\.)?|n[º°o\.]?)\s*0*(\d+)\b/i);
   if (volMatch && parseInt(volMatch[1], 10) === num) {
     return true;
   }
 
-  const withoutVol = withoutYears.replace(/\bvol(?:ume|\.)?\s*\d+\b/gi, ' ');
-  const standaloneNumbers = [...withoutVol.matchAll(/\b0*(\d+)\b/g)].map(m => parseInt(m[1], 10));
+  // Números avulsos após remover marcadores de volume
+  const withoutVol = withoutYears.replace(/\b(?:vol(?:ume|\.)?|tomo|livro|ed(?:icao|\.)?)\s*0*\d+\b/gi, ' ');
+  const standaloneNumbers = [...withoutVol.matchAll(/(?:#|\b)0*(\d+)\b/g)].map(m => parseInt(m[1], 10));
 
   if (standaloneNumbers.length > 0) {
     return standaloneNumbers.includes(num);
   }
 
-  if (num === 1 && standaloneNumbers.length === 0 && !volMatch) {
+  // Graphic novels / volumes únicos sem numeração no título -> aceitos apenas como #01
+  if (num === 1 && !volMatch) {
     return true;
   }
 
   return false;
 }
 
-function scoreCandidate(candidate, cleanTitle, issueNum, prefSeries) {
-  const normCandidate = (candidate.title || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-  const normComic = (cleanTitle || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-  const engMapped = getEnglishTitle(cleanTitle).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+/**
+ * Avalia e ordena candidatos de capa com prioridade para fontes oficiais e metadados exatos.
+ */
+export function scoreCandidate(candidate, cleanTitle, issueNum, prefSeries = null, extraMeta = {}) {
+  const normCandidate = normalizeText(candidate.title || '');
+  const normComic = normalizeText(cleanTitle || '');
+  const engMapped = normalizeText(getEnglishTitle(cleanTitle));
+  const urlLower = String(candidate.coverUrl || '').toLowerCase();
 
-  let score = (candidate.volume ? candidate.volume * 10000 : (candidate.source?.includes('Panini') ? 120000 : 0)) + (candidate.year || 1990);
+  let score =
+    (candidate.volume ? candidate.volume * 10000 : candidate.source?.includes('Panini') ? 140000 : 0) +
+    (candidate.year || 1990);
 
   const cleanEng = engMapped.replace(/^(the|a|an|o|a|os|as)\s+/i, '');
   const cleanCand = normCandidate.replace(/^(the|a|an|o|a|os|as)\s+/i, '');
 
   if (normCandidate === engMapped || normCandidate === normComic) {
     score += 500000;
-  } else if (cleanCand.includes(cleanEng) || cleanEng.includes(cleanCand) || normCandidate.includes(engMapped) || engMapped.includes(normCandidate)) {
+  } else if (
+    cleanCand.includes(cleanEng) ||
+    cleanEng.includes(cleanCand) ||
+    normCandidate.includes(engMapped) ||
+    engMapped.includes(normCandidate)
+  ) {
     score += 450000;
   }
 
-  // Bônus massivo para correspondência exata do título base (evita spinoffs como Novíssima Wolverine para Wolverine)
-  const normS = cleanTitle.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
-  const baseTitle = normCandidate.replace(/\s*\(\d{4}\).*$/, '').replace(/\s+vol(?:ume|\.)?\s*\d+.*$/i, '').trim();
-  if (baseTitle === normS || normCandidate.startsWith(normS + ' ') || normCandidate.startsWith(normS + '(')) {
+  // Correspondência exata do título base (evita spinoffs sobrepondo a série principal)
+  const baseTitle = normCandidate
+    .replace(/\s*\(\d{4}\).*$/, '')
+    .replace(/\s+(?:vol(?:ume|\.)?|tomo|livro)\s*\d+.*$/i, '')
+    .replace(/\s+\d+$/, '')
+    .trim();
+  if (baseTitle === normComic || normCandidate.startsWith(`${normComic} `) || normCandidate.startsWith(`${normComic}(`)) {
     score += 600000;
   }
 
-  // Bônus prioritário para candidato com número de edição explícito correspondente à edição pesquisada
+  // Bônus para número explícito da edição
   const num = parseInt(issueNum, 10);
   const withoutYears = normCandidate.replace(/\b(19\d{2}|20[0-3]\d)\b/g, ' ');
-  const hasExplicitVolIssue = withoutYears.match(new RegExp(`\\bvol(?:ume|\\.)?\\s*\\d+\\s+0*${num}\\b`, 'i'));
-  const hasExplicitNumber = withoutYears.match(new RegExp(`\\b0*${num}\\b`));
-  if (hasExplicitVolIssue || hasExplicitNumber) {
+  if (
+    new RegExp(`\\b(?:vol(?:ume|\\.)?|tomo|livro)\\s*\\d+\\s+0*${num}\\b`, 'i').test(withoutYears) ||
+    new RegExp(`(?:#|\\b)0*${num}\\b`).test(withoutYears)
+  ) {
     score += 500000;
   }
 
-  // Penalização rigorosa para capas variantes de revendedores, páginas de equipes/universos e URLs variantes
-  const urlLower = (candidate.coverUrl || '').toLowerCase();
+  // Bônus para metadados extras enviados pelo frontend (hero, issueTitle, startYear)
+  const normHero = normalizeText(extraMeta.hero || '');
+  const normIssueTitle = normalizeText(extraMeta.issueTitle || '');
+  const targetYear = parseInt(extraMeta.startYear || '', 10);
+  if (normHero && normCandidate.includes(normHero)) score += 160000;
+  if (normIssueTitle && normIssueTitle.length >= 3 && normCandidate.includes(normIssueTitle)) score += 280000;
+  if (!Number.isNaN(targetYear) && targetYear >= 1950 && candidate.year === targetYear) score += 220000;
+
+  // Penalização severa para capas variantes / textless / placeholders / contracapas
   const candPlusUrl = `${normCandidate} ${urlLower}`;
-  if (candPlusUrl.includes('variant') || candPlusUrl.includes('exclusive') || candPlusUrl.includes('homage') || candPlusUrl.includes('textless') || candPlusUrl.includes('trailer') || candPlusUrl.includes('portada alternativa') || candPlusUrl.includes('capa variante')) {
-    score -= 450000;
+  if (/(variant|exclusive|homage|textless|trailer|portada alternativa|capa variante|placeholder|back_cover|back cover|contracapa|sketch|virgin|wraparound)/i.test(candPlusUrl)) {
+    score -= 600000;
   }
-  if (normCandidate.includes('universe') || normCandidate.includes('earth') || normCandidate.includes('character')) {
+  if (/\b(universe|earth|character)\b/i.test(normCandidate)) {
     score -= 300000;
   }
 
-  // Bônus / penalidade de domínio confiável para capas brasileiras e oficiais
+  // Bônus para fontes oficiais e brasileiras
   const trustedDomains = [
-    'd14d9vp3wdof84.cloudfront.net',
     'panini.com.br',
-    'comix.com.br',
-    'rika.vtexassets.com',
-    'guiadosquadrinhos.com',
-    'universohq.com',
-    'maniadegibi.com',
+    'd14d9vp3wdof84.cloudfront.net',
+    'static.metron.cloud',
+    'http2.mlstatic.com',
     'm.media-amazon.com',
+    'books.google.com',
     'static.wikia.nocookie.net',
-    'books.google.com'
+    'covers.openlibrary.org'
   ];
-  if (trustedDomains.some(d => urlLower.includes(d))) {
-    score += 150000;
-  }
-  // Prioridade adicional para capas brasileiras em PT-BR quando buscando edições nacionais
-  if (
-    urlLower.includes('panini.com.br') ||
-    urlLower.includes('d14d9vp3wdof84.cloudfront.net') ||
-    urlLower.includes('guiadosquadrinhos.com') ||
-    urlLower.includes('universohq.com') ||
-    urlLower.includes('comix.com.br') ||
-    urlLower.includes('rika.vtexassets.com') ||
-    urlLower.includes('maniadegibi.com') ||
-    normCandidate.includes('panini')
-  ) {
-    score += 180000;
-  }
-  if (
-    urlLower.includes('olx.com.br') ||
-    urlLower.includes('enjoei.com.br') ||
-    normCandidate.includes('lote') ||
-    normCandidate.includes('usado') ||
-    normCandidate.includes('raro') ||
-    normCandidate.includes('colecao com ')
-  ) {
-    score -= 80000;
+  if (trustedDomains.some(d => urlLower.includes(d))) score += 180000;
+  if (candidate.source?.includes('Panini Brasil')) score += 260000;
+  if (candidate.source?.includes('Mercado Livre Catálogo')) score += 200000;
+  if (candidate.source?.includes('Metron')) score += 190000;
+
+  // Penalização SEVERA para anúncios usados, sebos e marketplaces de terceiros
+  if (/(enjoei\.com|olx\.com|mercadolivre\.com\.br\/p\/no|excelsiorcomics|sebo)/i.test(urlLower) ||
+      /\b(lote|usado|usada|semi-?novo|raro|colecao com)\b/i.test(normCandidate)) {
+    score -= 600000;
   }
 
   if ((normComic.includes('princesinha') || engMapped.includes('princess')) && normCandidate.includes('princess')) {
@@ -339,86 +364,51 @@ function scoreCandidate(candidate, cleanTitle, issueNum, prefSeries) {
 }
 
 function getRelevantWikis(title, publisher) {
-  const normTitle = (title || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-  const normPub = (publisher || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const normTitle = normalizeText(title);
+  const normPub = normalizeText(publisher);
   const wikis = [];
 
-  if (normTitle.includes('star') || normTitle.includes('wars') || normTitle.includes('vader') || 
-      normTitle.includes('jedi') || normTitle.includes('sith') || normTitle.includes('yoda') || 
-      normTitle.includes('mandalorian') || normTitle.includes('aphra') || normPub.includes('star')) {
-    wikis.push('starwars');
+  if (/(star|wars|vader|jedi|sith|yoda|mandalorian|aphra)/.test(normTitle) || normPub.includes('star')) wikis.push('starwars');
+  if (/(dc|vertigo)/.test(normPub) || /(batman|superman|coringa|joker|flash|lantern|mulher-maravilha|wonder woman|justica|justice|encapotados|trenchcoat|constantine|hellblazer|sandman|magia)/.test(normTitle)) wikis.push('dc');
+  if (normPub.includes('image') || /(spawn|invincible|invencivel|walking dead|saga)/.test(normTitle)) wikis.push('imagecomics');
+  if (normPub.includes('dark horse') || /(hellboy|sin city|conan|umbrella)/.test(normTitle)) wikis.push('darkhorse');
+  if (/(disney|abril)/.test(normPub) || /(patinhas|donald|mickey|ducktales)/.test(normTitle)) wikis.push('disney');
+  if (normPub.includes('marvel') || /(aranha|spider|wolverine|x-men|vingadores|avengers|hulk|thor|ferro|capitao)/.test(normTitle)) wikis.push('marvel');
+  if (normPub.includes('crossover')) wikis.push('marvel', 'dc');
+
+  for (const fallback of ['marvel', 'dc', 'starwars', 'imagecomics', 'darkhorse']) {
+    if (!wikis.includes(fallback)) wikis.push(fallback);
   }
-
-  if (normPub.includes('dc') || normPub.includes('vertigo') || normTitle.includes('batman') || 
-      normTitle.includes('superman') || normTitle.includes('coringa') || normTitle.includes('joker') || 
-      normTitle.includes('flash') || normTitle.includes('lantern') || normTitle.includes('mulher-maravilha') || 
-      normTitle.includes('wonder woman') || normTitle.includes('justica') || normTitle.includes('justice') ||
-      normTitle.includes('encapotados') || normTitle.includes('trenchcoat') || normTitle.includes('constantine') ||
-      normTitle.includes('hellblazer') || normTitle.includes('sandman') || normTitle.includes('magia')) {
-    wikis.push('dc');
-  }
-
-  if (normPub.includes('image') || normTitle.includes('spawn') || normTitle.includes('invincible') || 
-      normTitle.includes('invencivel') || normTitle.includes('walking dead') || normTitle.includes('saga')) {
-    wikis.push('imagecomics');
-  }
-
-  if (normPub.includes('dark horse') || normTitle.includes('hellboy') || normTitle.includes('sin city') || 
-      normTitle.includes('conan') || normTitle.includes('umbrella')) {
-    wikis.push('darkhorse');
-  }
-
-  if (normPub.includes('disney') || normPub.includes('abril') || normTitle.includes('patinhas') || 
-      normTitle.includes('donald') || normTitle.includes('mickey') || normTitle.includes('ducktales')) {
-    wikis.push('disney');
-  }
-
-  if (normPub.includes('marvel') || normTitle.includes('aranha') || normTitle.includes('spider') || 
-      normTitle.includes('wolverine') || normTitle.includes('x-men') || normTitle.includes('vingadores') || 
-      normTitle.includes('avengers') || normTitle.includes('hulk') || normTitle.includes('thor') || 
-      normTitle.includes('ferro') || normTitle.includes('capitao')) {
-    wikis.push('marvel');
-  }
-
-  if (normPub.includes('crossover')) {
-    wikis.push('marvel', 'dc');
-  }
-
-  if (normPub.includes('dc') || normPub.includes('vertigo')) {
-    if (!wikis.includes('dc')) wikis.unshift('dc');
-    else {
-      const idx = wikis.indexOf('dc');
-      if (idx > 0) {
-        wikis.splice(idx, 1);
-        wikis.unshift('dc');
-      }
-    }
-  }
-
-  if (!wikis.includes('starwars')) wikis.push('starwars');
-  if (!wikis.includes('marvel')) wikis.push('marvel');
-  if (!wikis.includes('dc')) wikis.push('dc');
-  if (!wikis.includes('imagecomics')) wikis.push('imagecomics');
-  if (!wikis.includes('darkhorse')) wikis.push('darkhorse');
-
   return wikis;
 }
 
 function getWikiLabel(wiki) {
-  switch (wiki) {
-    case 'starwars': return 'Star Wars Fandom (Wookieepedia)';
-    case 'marvel': return 'Marvel Fandom';
-    case 'dc': return 'DC Fandom';
-    case 'imagecomics': return 'Image Comics Fandom';
-    case 'darkhorse': return 'Dark Horse Fandom';
-    case 'disney': return 'Disney Fandom';
-    default: return `${wiki.toUpperCase()} Fandom`;
-  }
+  const labels = {
+    starwars: 'Star Wars Fandom (Wookieepedia)',
+    marvel: 'Marvel Fandom',
+    dc: 'DC Fandom',
+    imagecomics: 'Image Comics Fandom',
+    darkhorse: 'Dark Horse Fandom',
+    disney: 'Disney Fandom'
+  };
+  return labels[wiki] || `${wiki.toUpperCase()} Fandom`;
 }
 
-// Cache em memória de sessão para respostas instantâneas
-const COVER_CACHE = new Map();
-const CACHE_TTL_MS = 10 * 60 * 1000;
+function normalizePaniniImageUrl(rawUrl) {
+  if (!rawUrl || !rawUrl.startsWith('https://')) return '';
+  try {
+    const parsed = new URL(rawUrl);
+    const host = parsed.hostname.toLowerCase();
+    // Remove query strings com vírgulas (?optimize=medium&bg-color=255,255,255...) da Panini
+    // URL limpa (521x800 JPEG) carrega direto no navegador com referrerPolicy="no-referrer" e Cache-Control 1 ano
+    if ((host === 'panini.com.br' || host === 'www.panini.com.br') && parsed.pathname.includes('/media/catalog/product/')) {
+      return `${parsed.origin}${parsed.pathname}`;
+    }
+  } catch {
+    return '';
+  }
+  return rawUrl;
+}
 
 function getCachedCoverResult(cacheKey) {
   const entry = COVER_CACHE.get(cacheKey);
@@ -439,64 +429,82 @@ function setCachedCoverResult(cacheKey, data) {
 }
 
 /**
- * Busca Direta e Paralela no site da Panini Brasil (panini.com.br) com timeout curto (2.2s)
+ * 1. Panini Brasil via Magento 2 GraphQL (contorna Fastly HTML 403!)
  */
-export async function searchPaniniBrasil(title, issueNum, rejectedUrls = [], returnAll = false, prefSeries = null) {
+export async function searchPaniniBrasil(title, issueNum, rejectedUrls = [], returnAll = false, prefSeries = null, extraMeta = {}) {
   const issueStr = String(issueNum || '1').trim();
   const issuePad = issueStr.padStart(2, '0');
+  const queryText = extraMeta.issueTitle ? `${title} ${extraMeta.issueTitle}` : `${title} ${issuePad}`;
 
   const queries = Array.from(new Set([
     `${title} ${issuePad}`,
+    extraMeta.startYear ? `${title} (${extraMeta.startYear}) ${issuePad}` : '',
+    queryText,
     `${title} ${issueStr}`
-  ]));
+  ].filter(Boolean))).slice(0, 2);
 
-  const allFound = [];
-  const seenUrls = new Set();
+  const gqlQuery = `query SearchProducts($s: String!) {
+    products(search: $s, pageSize: 12) {
+      items {
+        name
+        sku
+        url_key
+        image { url }
+        small_image { url }
+        price_range {
+          minimum_price {
+            regular_price { value currency }
+          }
+        }
+      }
+    }
+  }`;
 
-  const fetchQuery = async (q) => {
+  const fetchGraphQL = async (s) => {
     try {
-      const url = `https://panini.com.br/catalogsearch/result/?q=${encodeURIComponent(q)}`;
       const controller = new AbortController();
-      const tid = setTimeout(() => controller.abort(), 2200);
-      const res = await fetch(url, {
+      const tid = setTimeout(() => controller.abort(), 3500);
+      const res = await fetch('https://panini.com.br/graphql', {
+        method: 'POST',
         signal: controller.signal,
         headers: {
-          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-          'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
-          'Accept-Language': 'pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7'
-        }
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+          'Accept-Language': 'pt-BR,pt;q=0.9',
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36'
+        },
+        body: JSON.stringify({ query: gqlQuery, variables: { s } })
       });
       clearTimeout(tid);
       if (!res.ok) return [];
-      const html = await res.text();
-      if (!html) return [];
-
-      const items = [...html.matchAll(/<li[^>]*class=["'][^"']*product-item[^"']*["'][^>]*>([\s\S]*?)<\/li>/gi)];
+      const json = await res.json();
+      const items = json?.data?.products?.items || [];
       const found = [];
+
       for (const item of items) {
-        const content = item[1];
-        const titleMatch = content.match(/class=["'][^"']*product-item-link[^"']*["'][^>]*>\s*([\s\S]*?)\s*<\/a>/i);
-        const prodTitle = titleMatch ? titleMatch[1].trim().replace(/\s+/g, ' ') : '';
-        const imgMatch = content.match(/<img[^>]*class=["'][^"']*product-image-photo[^"']*["'][^>]*src=["']([^"']+)["']/i) ||
-                         content.match(/<img[^>]*src=["']([^"']+)["']/i);
-        let imgUrl = imgMatch ? imgMatch[1] : '';
+        const prodTitle = String(item?.name || '').trim();
+        const rawImg = String(item?.image?.url || item?.small_image?.url || '').trim();
+        if (!prodTitle || !rawImg) continue;
+        // Ignora placeholder oficial da Panini
+        if (/panini-placeholder/i.test(rawImg)) continue;
+        if (!matchIssueNumber(prodTitle, title, issueNum)) continue;
 
-        if (imgUrl && prodTitle) {
-          if (!matchIssueNumber(prodTitle, title, issueNum)) continue;
-          imgUrl = imgUrl.replace(/&amp;/g, '&');
-          if (imgUrl.includes('-S170-')) imgUrl = imgUrl.replace('-S170-', '-S300-');
-          if (imgUrl.includes('/media/catalog/product/')) imgUrl = imgUrl.split('?')[0];
+        const cleanImgUrl = normalizePaniniImageUrl(rawImg);
+        if (!cleanImgUrl) continue;
 
-          const yearMatch = prodTitle.match(/\b(20[0-2][0-9]|19[5-9][0-9])\b/);
-          const parsedYear = yearMatch ? parseInt(yearMatch[1], 10) : 2020;
+        const yearMatch = prodTitle.match(/\b(20[0-3][0-9]|19[5-9][0-9])\b/);
+        const parsedYear = yearMatch ? parseInt(yearMatch[1], 10) : 2024;
+        const priceVal = item?.price_range?.minimum_price?.regular_price?.value;
 
-          found.push({
-            title: prodTitle,
-            coverUrl: imgUrl,
-            source: 'Panini Brasil (panini.com.br)',
-            year: parsedYear
-          });
-        }
+        found.push({
+          title: prodTitle,
+          coverUrl: cleanImgUrl,
+          rawUrl: rawImg,
+          source: 'Panini Brasil (GraphQL Oficial)',
+          year: parsedYear,
+          sku: item?.sku || undefined,
+          price: typeof priceVal === 'number' ? priceVal : undefined
+        });
       }
       return found;
     } catch {
@@ -504,147 +512,200 @@ export async function searchPaniniBrasil(title, issueNum, rejectedUrls = [], ret
     }
   };
 
-  const results = await Promise.allSettled(queries.map(fetchQuery));
-  for (const r of results) {
-    if (r.status === 'fulfilled') {
-      for (const item of r.value) {
-        if (!rejectedUrls.includes(item.coverUrl) && !seenUrls.has(item.coverUrl)) {
-          seenUrls.add(item.coverUrl);
-          allFound.push(item);
-        }
-      }
-    }
-  }
-
-  if (allFound.length > 0) {
-    allFound.sort((a, b) => scoreCandidate(b, title, issueNum, prefSeries) - scoreCandidate(a, title, issueNum, prefSeries));
-    return returnAll ? allFound : allFound[0];
-  }
-
-  return returnAll ? [] : null;
-}
-
-/**
- * Busca Rápida no Bing Imagens (Filtro Retrato) para encontrar capas oficiais brasileiras e internacionais em ~500ms
- */
-export async function searchBingImagesCovers(title, issueNum, publisher = '', brazilPublisher = '', rejectedUrls = [], prefSeries = null, returnAll = true) {
-  const cleanTitle = String(title || '').trim();
-  const issueStr = String(issueNum || '1').trim();
-  const issuePad = issueStr.padStart(2, '0');
-  const num = parseInt(issueStr, 10);
-
-  const pubHint = brazilPublisher
-    ? brazilPublisher
-    : (['marvel', 'dc', 'vertigo'].includes((publisher || '').toLowerCase()) ? 'panini' : '');
-
-  const queries = [];
-  if (num === 1) {
-    queries.push(`capa hq "${cleanTitle}" "${issuePad}" ${pubHint}`.trim());
-    queries.push(`capa hq "${cleanTitle}" ${pubHint}`.trim());
-  } else {
-    queries.push(`capa hq "${cleanTitle}" "${issuePad}" ${pubHint}`.trim());
-    queries.push(`"${cleanTitle}" #${issueStr} comic cover ${publisher === 'Crossover' ? '' : publisher}`.trim());
-  }
-
-  const uniqueQueries = Array.from(new Set(queries)).slice(0, 2);
+  const results = await Promise.allSettled(queries.map(fetchGraphQL));
+  const seen = new Set();
   const allFound = [];
-  const seenUrls = new Set();
-
-  const fetchBing = async (q) => {
-    try {
-      const url = `https://www.bing.com/images/search?q=${encodeURIComponent(q)}&qft=+filterui:aspect-tall&form=HDRSC2`;
-      const controller = new AbortController();
-      const tid = setTimeout(() => controller.abort(), 2500);
-      const res = await fetch(url, {
-        signal: controller.signal,
-        headers: {
-          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-          'Accept-Language': 'pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7'
-        }
-      });
-      clearTimeout(tid);
-      if (!res.ok) return [];
-      const html = await res.text();
-      if (!html) return [];
-
-      const blocks = [...html.matchAll(/m="{([^"]+?)}"/g)].map(m => {
-        try {
-          const decoded = m[1].replace(/&quot;/g, '"').replace(/&amp;/g, '&');
-          return JSON.parse('{' + decoded + '}');
-        } catch {
-          return null;
-        }
-      }).filter(Boolean);
-
-      const candidates = [];
-      for (const b of blocks.slice(0, 20)) {
-        const imgUrl = (b.murl || '').trim();
-        const rawTitle = (b.t || '').trim();
-        if (!imgUrl || !imgUrl.startsWith('http')) continue;
-        if (imgUrl.endsWith('.svg') || imgUrl.includes('favicon') || imgUrl.includes('logo')) continue;
-
-        const checkTitle = rawTitle || `${cleanTitle} ${issuePad}`;
-        if (!matchIssueNumber(checkTitle, cleanTitle, issueNum)) {
-          // Fallback: aceitar se URL contiver o nome e o número da edição explicitamente
-          const normUrl = imgUrl.toLowerCase();
-          const hasNumInUrl = new RegExp(`(?:^|[^0-9])0*${num}(?:[^0-9]|$)`).test(normUrl);
-          if (!hasNumInUrl || !rawTitle.toLowerCase().includes(cleanTitle.toLowerCase().split(' ')[0])) {
-            continue;
-          }
-        }
-
-        const yearMatch = (rawTitle + ' ' + imgUrl).match(/\b(20[0-2][0-9]|19[5-9][0-9])\b/);
-        const yr = yearMatch ? parseInt(yearMatch[1], 10) : 2022;
-
-        let sourceHost = 'Web Imagens';
-        try {
-          const host = new URL(b.purl || imgUrl).hostname.replace(/^www\./, '');
-          sourceHost = `Web (${host})`;
-        } catch {}
-
-        candidates.push({
-          title: rawTitle || `${cleanTitle} #${issuePad}`,
-          coverUrl: imgUrl,
-          year: yr,
-          source: sourceHost
-        });
-      }
-      return candidates;
-    } catch {
-      return [];
-    }
-  };
-
-  const results = await Promise.allSettled(uniqueQueries.map(fetchBing));
   for (const r of results) {
     if (r.status === 'fulfilled') {
       for (const item of r.value) {
-        if (!rejectedUrls.includes(item.coverUrl) && !seenUrls.has(item.coverUrl)) {
-          seenUrls.add(item.coverUrl);
+        if (!rejectedUrls.includes(item.coverUrl) && !rejectedUrls.includes(item.rawUrl) && !seen.has(item.coverUrl)) {
+          seen.add(item.coverUrl);
           allFound.push(item);
         }
       }
     }
   }
 
-  if (allFound.length > 0) {
-    allFound.sort((a, b) => scoreCandidate(b, cleanTitle, issueNum, prefSeries) - scoreCandidate(a, cleanTitle, issueNum, prefSeries));
-    return returnAll ? allFound : allFound[0];
-  }
-  return returnAll ? [] : null;
+  allFound.sort((a, b) => scoreCandidate(b, title, issueNum, prefSeries, extraMeta) - scoreCandidate(a, title, issueNum, prefSeries, extraMeta));
+  return returnAll ? allFound : (allFound[0] || null);
 }
 
 /**
- * Busca rápida no Google Books (ótimo para encadernados, livros e edições nacionais)
+ * 2. Mercado Livre Catalog API (MLB1196 — produtos oficiais de catálogo, evitando anúncios usados)
  */
-async function searchGoogleBooksCovers(title, issueNum, rejectedUrls = [], prefSeries = null) {
-  const cleanTitle = String(title || '').trim();
+async function searchMercadoLivreCatalog(title, issueNum, brazilPub = '', rejectedUrls = []) {
+  const token = process.env.MERCADOLIVRE_ACCESS_TOKEN || '';
+  if (!token) return [];
+
+  const issuePad = String(issueNum || '1').trim().padStart(2, '0');
+  const q = `${title} ${issuePad} ${brazilPub}`.trim();
   try {
     const controller = new AbortController();
-    const tid = setTimeout(() => controller.abort(), 2000);
-    const res = await fetch(`https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(cleanTitle + ' quadrinhos')}&maxResults=6`, {
-      signal: controller.signal
+    const tid = setTimeout(() => controller.abort(), 3000);
+    const res = await fetch(`https://api.mercadolibre.com/products/search?status=active&site_id=MLB&q=${encodeURIComponent(q)}&limit=8`, {
+      signal: controller.signal,
+      headers: { Authorization: `Bearer ${token}` }
     });
+    clearTimeout(tid);
+    if (!res.ok) return [];
+    const data = await res.json();
+    const found = [];
+    for (const p of (data?.results || [])) {
+      const pic = p.pictures?.[0]?.url || '';
+      if (!pic || !pic.startsWith('https://')) continue;
+      if (rejectedUrls.includes(pic)) continue;
+      if (!matchIssueNumber(p.name || '', title, issueNum)) continue;
+      found.push({
+        title: p.name,
+        coverUrl: pic,
+        year: 2024,
+        source: 'Mercado Livre Catálogo (MLB)'
+      });
+    }
+    return found;
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * 3. Conector plugável: Brave Search API (100% licenciada — ativada com BRAVE_SEARCH_API_KEY)
+ */
+async function searchBraveImages(title, issueNum, brazilPub = '', rejectedUrls = []) {
+  const apiKey = process.env.BRAVE_SEARCH_API_KEY || '';
+  if (!apiKey) return [];
+
+  const issuePad = String(issueNum || '1').trim().padStart(2, '0');
+  const q = `capa hq ${title} ${issuePad} ${brazilPub}`.trim();
+  try {
+    const controller = new AbortController();
+    const tid = setTimeout(() => controller.abort(), 3000);
+    const res = await fetch(`https://api.search.brave.com/res/v1/images/search?q=${encodeURIComponent(q)}&country=br&search_lang=pt-br&count=10`, {
+      signal: controller.signal,
+      headers: { 'X-Subscription-Token': apiKey, Accept: 'application/json' }
+    });
+    clearTimeout(tid);
+    if (!res.ok) return [];
+    const data = await res.json();
+    const found = [];
+    for (const item of (data?.results || [])) {
+      const url = item?.properties?.url || item?.thumbnail?.src || '';
+      const t = item?.title || '';
+      if (!url || !url.startsWith('https://')) continue;
+      if (rejectedUrls.includes(url)) continue;
+      if (!matchIssueNumber(t, title, issueNum)) continue;
+      const yearMatch = t.match(/\b(20[0-3][0-9]|19[5-9][0-9])\b/);
+      found.push({
+        title: t,
+        coverUrl: url,
+        year: yearMatch ? parseInt(yearMatch[1], 10) : 2022,
+        source: 'Brave Search (Licenciado)'
+      });
+    }
+    return found;
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * 4. Conector plugável: Serper.dev (Google Images BR — ativado com SERPER_API_KEY)
+ */
+async function searchSerperImages(title, issueNum, brazilPub = '', rejectedUrls = []) {
+  const apiKey = process.env.SERPER_API_KEY || '';
+  if (!apiKey) return [];
+
+  const issuePad = String(issueNum || '1').trim().padStart(2, '0');
+  const q = `capa hq "${title}" ${issuePad} ${brazilPub}`.trim();
+  try {
+    const controller = new AbortController();
+    const tid = setTimeout(() => controller.abort(), 3000);
+    const res = await fetch('https://google.serper.dev/images', {
+      method: 'POST',
+      signal: controller.signal,
+      headers: { 'X-API-KEY': apiKey, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ q, gl: 'br', hl: 'pt-br', num: 10 })
+    });
+    clearTimeout(tid);
+    if (!res.ok) return [];
+    const data = await res.json();
+    const found = [];
+    for (const item of (data?.images || [])) {
+      const url = item?.imageUrl || '';
+      const t = item?.title || '';
+      if (!url || !url.startsWith('https://')) continue;
+      if (rejectedUrls.includes(url)) continue;
+      if (!matchIssueNumber(t, title, issueNum)) continue;
+      const yearMatch = t.match(/\b(20[0-3][0-9]|19[5-9][0-9])\b/);
+      found.push({
+        title: t,
+        coverUrl: url,
+        year: yearMatch ? parseInt(yearMatch[1], 10) : 2022,
+        source: 'Google Images (Serper BR)'
+      });
+    }
+    return found;
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * 5. Conector plugável: Metron.cloud (Comics EUA — uso comercial permitido com atribuição)
+ */
+async function searchMetronCovers(title, issueNum, rejectedUrls = []) {
+  const user = process.env.METRON_USERNAME || '';
+  const pass = process.env.METRON_PASSWORD || '';
+  if (!user || !pass) return [];
+
+  const engTitle = await resolveEnglishTitle(title);
+  const auth = Buffer.from(`${user}:${pass}`).toString('base64');
+  try {
+    const controller = new AbortController();
+    const tid = setTimeout(() => controller.abort(), 3000);
+    const res = await fetch(`https://metron.cloud/api/issue/?series_name=${encodeURIComponent(engTitle)}&number=${encodeURIComponent(issueNum)}`, {
+      signal: controller.signal,
+      headers: {
+        Authorization: `Basic ${auth}`,
+        'User-Agent': 'HQCollections/2.0 (https://milkfed.dev)'
+      }
+    });
+    clearTimeout(tid);
+    if (!res.ok) return [];
+    const data = await res.json();
+    const found = [];
+    for (const item of (data?.results || [])) {
+      const url = item?.image || '';
+      if (!url || !url.startsWith('https://')) continue;
+      if (rejectedUrls.includes(url)) continue;
+      const yr = item?.cover_date ? parseInt(String(item.cover_date).slice(0, 4), 10) : 2020;
+      found.push({
+        title: item?.issue || `${engTitle} #${issueNum}`,
+        coverUrl: url,
+        year: Number.isNaN(yr) ? 2020 : yr,
+        source: 'Metron.cloud'
+      });
+    }
+    return found;
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * 6. Google Books API (usa GOOGLE_BOOKS_API_KEY quando disponível para evitar HTTP 429)
+ */
+async function searchGoogleBooksCovers(title, issueNum, rejectedUrls = []) {
+  const cleanTitle = String(title || '').trim();
+  const apiKey = process.env.GOOGLE_BOOKS_API_KEY || '';
+  const keyParam = apiKey ? `&key=${encodeURIComponent(apiKey)}` : '';
+  try {
+    const controller = new AbortController();
+    const tid = setTimeout(() => controller.abort(), 2500);
+    const res = await fetch(
+      `https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(`${cleanTitle} quadrinhos`)}&maxResults=8&langRestrict=pt${keyParam}`,
+      { signal: controller.signal }
+    );
     clearTimeout(tid);
     if (!res.ok) return [];
     const data = await res.json();
@@ -653,14 +714,15 @@ async function searchGoogleBooksCovers(title, issueNum, rejectedUrls = [], prefS
       const info = item.volumeInfo || {};
       let cover = info.imageLinks?.thumbnail || info.imageLinks?.smallThumbnail || '';
       if (!cover) continue;
-      cover = cover.replace('http://', 'https://');
+      cover = cover.replace('http://', 'https://').replace('&edge=curl', '');
       if (rejectedUrls.includes(cover)) continue;
       if (!matchIssueNumber(info.title || cleanTitle, cleanTitle, issueNum)) continue;
-      const yr = info.publishedDate ? parseInt(info.publishedDate.substring(0, 4), 10) : 2018;
+      const yearMatch = String(info.publishedDate || '').match(/\b(19|20)\d{2}\b/);
+      const yr = yearMatch ? parseInt(yearMatch[0], 10) : 2018;
       found.push({
         title: info.title || cleanTitle,
         coverUrl: cover,
-        year: isNaN(yr) ? 2018 : yr,
+        year: yr,
         source: 'Google Books'
       });
     }
@@ -671,9 +733,9 @@ async function searchGoogleBooksCovers(title, issueNum, rejectedUrls = [], prefS
 }
 
 /**
- * Busca Paralela no Fandom MediaWiki (limitado às 2 wikis mais relevantes)
+ * 7. Multi-Wiki Fandom (limitado às 2 wikis mais relevantes)
  */
-async function searchFandom(title, issueNum, publisher, rejectedUrls = [], returnAll = false, prefSeries = null) {
+async function searchFandom(title, issueNum, publisher, rejectedUrls = [], prefSeries = null, extraMeta = {}) {
   const cleanTitle = String(title).trim();
   const engTitle = await resolveEnglishTitle(cleanTitle);
   const issueStr = String(issueNum);
@@ -689,9 +751,6 @@ async function searchFandom(title, issueNum, publisher, rejectedUrls = [], retur
 
   const queryWiki = async (wiki) => {
     const wikiLabel = getWikiLabel(wiki);
-    const found = [];
-    const seenLocal = new Set();
-
     const directTitles = [];
     for (const tv of titleVariants) {
       for (let v = 8; v >= 1; v--) {
@@ -700,11 +759,11 @@ async function searchFandom(title, issueNum, publisher, rejectedUrls = [], retur
       if (issueStr === '1') directTitles.push(tv.replace(/\s+/g, '_'));
     }
 
-    const directReq = (async () => {
+    const fetchDirect = async () => {
       try {
         const titlesUrl = `https://${wiki}.fandom.com/api.php?action=query&format=json&titles=${encodeURIComponent(directTitles.slice(0, 45).join('|'))}&prop=pageimages|info&piprop=original|thumbnail&pithumbsize=600&origin=*`;
         const controller = new AbortController();
-        const tid = setTimeout(() => controller.abort(), 2200);
+        const tid = setTimeout(() => controller.abort(), 2400);
         const resp = await fetch(titlesUrl, { signal: controller.signal });
         clearTimeout(tid);
         if (!resp.ok) return [];
@@ -715,7 +774,7 @@ async function searchFandom(title, issueNum, publisher, rejectedUrls = [], retur
           if (!url || !matchIssueNumber(p.title, cleanTitle, issueNum)) continue;
           const volMatch = p.title.match(/\bVol(?:ume|\.)?\s*(\d+)\b/i);
           const vol = volMatch ? parseInt(volMatch[1], 10) : 1;
-          const cbYearMatch = url.match(/[?&]cb=(20[0-2][0-9]|19[5-9][0-9])/);
+          const cbYearMatch = url.match(/[?&]cb=(20[0-3][0-9]|19[5-9][0-9])/);
           const yr = cbYearMatch ? parseInt(cbYearMatch[1], 10) : 2020;
           list.push({ title: p.title, coverUrl: url, year: yr, volume: vol, source: wikiLabel });
         }
@@ -723,15 +782,15 @@ async function searchFandom(title, issueNum, publisher, rejectedUrls = [], retur
       } catch {
         return [];
       }
-    })();
+    };
 
     const mainVariant = titleVariants[0] || cleanTitle;
     const searchQuery = issueStr === '1' ? mainVariant : `${mainVariant} ${issueStr}`;
-    const searchReq = (async () => {
+    const fetchSearch = async () => {
       try {
         const fandomUrl = `https://${wiki}.fandom.com/api.php?action=query&format=json&generator=search&gsrsearch=${encodeURIComponent(searchQuery)}&gsrlimit=10&prop=pageimages|extracts|info&piprop=original|thumbnail&pithumbsize=600&origin=*`;
         const controller = new AbortController();
-        const tid = setTimeout(() => controller.abort(), 2200);
+        const tid = setTimeout(() => controller.abort(), 2400);
         const fResp = await fetch(fandomUrl, { signal: controller.signal });
         clearTimeout(tid);
         if (!fResp.ok) return [];
@@ -742,8 +801,8 @@ async function searchFandom(title, issueNum, publisher, rejectedUrls = [], retur
           if (!url || !matchIssueNumber(p.title, cleanTitle, issueNum)) continue;
           const volMatch = p.title.match(/\bVol(?:ume|\.)?\s*(\d+)\b/i);
           const vol = volMatch ? parseInt(volMatch[1], 10) : 1;
-          const cbYearMatch = url.match(/[?&]cb=(20[0-2][0-9]|19[5-9][0-9])/);
-          const textYearMatch = (p.title + ' ' + (p.extract || '')).match(/\b(20[0-2][0-9]|19[5-9][0-9])\b/);
+          const cbYearMatch = url.match(/[?&]cb=(20[0-3][0-9]|19[5-9][0-9])/);
+          const textYearMatch = `${p.title} ${p.extract || ''}`.match(/\b(20[0-3][0-9]|19[5-9][0-9])\b/);
           const yr = cbYearMatch ? parseInt(cbYearMatch[1], 10) : (textYearMatch ? parseInt(textYearMatch[1], 10) : 2015);
           list.push({ title: p.title, coverUrl: url, year: yr, volume: vol, source: wikiLabel });
         }
@@ -751,101 +810,112 @@ async function searchFandom(title, issueNum, publisher, rejectedUrls = [], retur
       } catch {
         return [];
       }
-    })();
+    };
 
-    const [dRes, sRes] = await Promise.allSettled([directReq, searchReq]);
+    const [dRes, sRes] = await Promise.allSettled([fetchDirect(), fetchSearch()]);
+    const seen = new Set();
+    const out = [];
     for (const r of [dRes, sRes]) {
       if (r.status === 'fulfilled') {
         for (const item of r.value) {
-          if (!seenLocal.has(item.coverUrl)) {
-            seenLocal.add(item.coverUrl);
-            found.push(item);
+          if (!seen.has(item.coverUrl)) {
+            seen.add(item.coverUrl);
+            out.push(item);
           }
         }
       }
     }
-    return found;
+    return out;
   };
 
   const wikiResults = await Promise.allSettled(wikis.map(queryWiki));
-  const allCandidates = [];
-  const seenUrls = new Set();
-
+  const seen = new Set();
+  const all = [];
   for (const wr of wikiResults) {
     if (wr.status === 'fulfilled') {
       for (const item of wr.value) {
-        if (!rejectedUrls.includes(item.coverUrl) && !seenUrls.has(item.coverUrl)) {
-          seenUrls.add(item.coverUrl);
-          allCandidates.push(item);
+        if (!rejectedUrls.includes(item.coverUrl) && !seen.has(item.coverUrl)) {
+          seen.add(item.coverUrl);
+          all.push(item);
         }
       }
     }
   }
-
-  if (allCandidates.length > 0) {
-    allCandidates.sort((a, b) => scoreCandidate(b, cleanTitle, issueNum, prefSeries) - scoreCandidate(a, cleanTitle, issueNum, prefSeries));
-    return returnAll ? allCandidates : allCandidates[0];
-  }
-
-  return returnAll ? [] : null;
+  all.sort((a, b) => scoreCandidate(b, cleanTitle, issueNum, prefSeries, extraMeta) - scoreCandidate(a, cleanTitle, issueNum, prefSeries, extraMeta));
+  return all;
 }
 
 export default async function handler(req, res) {
-  res.setHeader('Access-Control-Allow-Credentials', 'true');
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  applyCorsHeaders(req, res);
 
   if (req.method === 'OPTIONS') {
-    return res.status(200).end();
+    return res.status(204).end();
+  }
+  if (req.method !== 'GET' && req.method !== 'POST') {
+    return res.status(405).json({ error: 'Método não permitido.' });
   }
 
-  const { title, issue, publisher, rejected, prefYear, prefVol, prefSource, all, brazilPub } = req.query;
+  const guard = await guardApiRequest(req, res, { maxAuth: 120, maxAnon: 30, windowMs: 60_000 });
+  if (!guard.ok) return;
 
-  if (!title || !issue) {
-    return res.status(400).json({ error: 'Parâmetros "title" e "issue" são obrigatórios.' });
+  const params = req.method === 'POST' && req.body && typeof req.body === 'object'
+    ? { ...req.query, ...req.body }
+    : (req.query || {});
+
+  const title = sanitizeQueryText(params.title, 150);
+  const issueNum = parseInt(params.issue, 10);
+  const publisher = sanitizeQueryText(params.publisher, 80);
+  const brazilPub = sanitizeQueryText(params.brazilPub, 80);
+  const hero = sanitizeQueryText(params.hero, 80);
+  const issueTitle = sanitizeQueryText(params.issueTitle, 120);
+  const startYear = sanitizeQueryText(params.startYear, 10);
+  const prefSource = sanitizeQueryText(params.prefSource, 80);
+  const prefYear = params.prefYear ? parseInt(params.prefYear, 10) : null;
+  const prefVol = params.prefVol ? parseInt(params.prefVol, 10) : null;
+  const returnAll = params.all === 'true' || params.all === '1' || params.all === true;
+
+  if (!title || Number.isNaN(issueNum) || issueNum < 1 || issueNum > 9999) {
+    return res.status(400).json({ error: 'Parâmetros "title" e "issue" (1..9999) são obrigatórios.' });
   }
 
-  const returnAll = all === 'true' || all === '1';
-  const rejectedUrls = rejected ? String(rejected).split(',').filter(Boolean) : [];
+  const rejectedUrls = parseRejectedUrls(params.rejected);
   const prefSeries = (prefYear || prefVol || prefSource) ? {
-    year: prefYear ? parseInt(prefYear, 10) : null,
-    volume: prefVol ? parseInt(prefVol, 10) : null,
+    year: prefYear && !Number.isNaN(prefYear) ? prefYear : null,
+    volume: prefVol && !Number.isNaN(prefVol) ? prefVol : null,
     source: prefSource || null
   } : null;
+  const extraMeta = { hero, issueTitle, startYear };
 
-  const cacheKey = `${String(title).trim().toLowerCase()}|${issue}|${publisher || ''}|${brazilPub || ''}|${returnAll}`;
+  const cacheKey = `${title.toLowerCase()}|${issueNum}|${publisher}|${brazilPub}|${hero}|${issueTitle}|${startYear}|${returnAll}`;
   const cached = rejectedUrls.length === 0 ? getCachedCoverResult(cacheKey) : null;
   if (cached) {
     return res.json(cached);
   }
 
   try {
-    // Dispara TODAS as fontes em paralelo para latência total de ~1s a 2.5s
-    const [paniniRes, bingRes, fandomRes, gbRes] = await Promise.allSettled([
-      searchPaniniBrasil(title, issue, rejectedUrls, true, prefSeries),
-      searchBingImagesCovers(title, issue, publisher, brazilPub, rejectedUrls, prefSeries, true),
-      searchFandom(title, issue, publisher, rejectedUrls, true, prefSeries),
-      searchGoogleBooksCovers(title, issue, rejectedUrls, prefSeries)
-    ]);
-
-    const rawList = [
-      ...(paniniRes.status === 'fulfilled' && Array.isArray(paniniRes.value) ? paniniRes.value : []),
-      ...(bingRes.status === 'fulfilled' && Array.isArray(bingRes.value) ? bingRes.value : []),
-      ...(fandomRes.status === 'fulfilled' && Array.isArray(fandomRes.value) ? fandomRes.value : []),
-      ...(gbRes.status === 'fulfilled' && Array.isArray(gbRes.value) ? gbRes.value : [])
+    const tasks = [
+      searchPaniniBrasil(title, issueNum, rejectedUrls, true, prefSeries, extraMeta),
+      searchMercadoLivreCatalog(title, issueNum, brazilPub, rejectedUrls),
+      searchMetronCovers(title, issueNum, rejectedUrls),
+      searchBraveImages(title, issueNum, brazilPub, rejectedUrls),
+      searchSerperImages(title, issueNum, brazilPub, rejectedUrls),
+      searchFandom(title, issueNum, publisher, rejectedUrls, prefSeries, extraMeta),
+      searchGoogleBooksCovers(title, issueNum, rejectedUrls)
     ];
+
+    const settled = await Promise.allSettled(tasks);
+    const rawList = settled.flatMap(r => (r.status === 'fulfilled' && Array.isArray(r.value) ? r.value : []));
 
     const seenUrls = new Set();
     const combined = [];
     for (const item of rawList) {
-      if (item && item.coverUrl && !seenUrls.has(item.coverUrl) && !rejectedUrls.includes(item.coverUrl)) {
+      if (item?.coverUrl && !seenUrls.has(item.coverUrl) && !rejectedUrls.includes(item.coverUrl)) {
         seenUrls.add(item.coverUrl);
         combined.push(item);
       }
     }
 
-    combined.sort((a, b) => scoreCandidate(b, title, issue, prefSeries) - scoreCandidate(a, title, issue, prefSeries));
+    combined.sort((a, b) => scoreCandidate(b, title, issueNum, prefSeries, extraMeta) - scoreCandidate(a, title, issueNum, prefSeries, extraMeta));
 
     if (combined.length > 0) {
       const payload = {
@@ -854,7 +924,7 @@ export default async function handler(req, res) {
         source: combined[0].source,
         year: combined[0].year,
         title: combined[0].title,
-        candidates: returnAll ? combined : combined.slice(0, 5)
+        candidates: returnAll ? combined : combined.slice(0, 8)
       };
       if (rejectedUrls.length === 0) {
         setCachedCoverResult(cacheKey, payload);
@@ -862,9 +932,9 @@ export default async function handler(req, res) {
       return res.json(payload);
     }
 
-    return res.json({ found: false, message: 'Nenhuma capa encontrada.' });
+    return res.json({ found: false, message: 'Nenhuma capa encontrada para esta edição.', candidates: [] });
   } catch (err) {
-    console.error('Erro no handler /api/scrape-cover:', err);
+    console.error('[api/scrape-cover] Erro interno:', err?.message || err);
     return res.status(500).json({ error: 'Erro interno ao buscar capa.' });
   }
 }

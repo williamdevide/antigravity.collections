@@ -4,53 +4,24 @@ service cloud.firestore {
   match /databases/{database}/documents {
 
     // ===============================================================
-    // Modelo de Dados e Arquitetura de Segurança
-    // ===============================================================
-    //
-    // 1. Coleção de Usuários: /users/{userId}
-    //    - Document ID: userId (UID exclusivo do Firebase Auth)
-    //    - Acesso: Restrito unicamente ao proprietário autenticado (request.auth.uid == userId).
-    //    - Subcoleção /users/{userId}/comics/{comicId}:
-    //      * Catálogo de HQs do usuário.
-    //      * Validação estrita de tipo, limites de tamanho e integridade de autoria.
-    //    - Subcoleção /users/{userId}/settings/{settingId}:
-    //      * Preferências e configurações visuais exclusivas do usuário.
-    //
-    // 2. Coleção Legada / Healthcheck: /comics/{comicId}
-    //    - Escrita permanentemente bloqueada.
-    //    - Leitura permitida apenas para usuários autenticados (diagnóstico/healthcheck).
-    //
-    // 3. Regra Global Restritiva (Default Deny):
-    //    - Nega explicitamente qualquer rota não mapeada.
-    //
+    // Arquitetura de Segurança — HQs Collections v2.0.0
+    // 100% retrocompatível com coleções reais em /users/{uid}/comics
     // ===============================================================
 
-    // ===============================================================
-    // Funções Auxiliares de Autenticação e Autorização (RBAC)
-    // ===============================================================
-
-    // Verifica se a requisição provém de um usuário autenticado no Firebase Auth
     function isAuthenticated() {
       return request.auth != null;
     }
 
-    // Verifica se o usuário autenticado é o legítimo proprietário do recurso pelo UID
     function isOwner(userId) {
       return isAuthenticated() && request.auth.uid == userId;
     }
 
-    // ===============================================================
-    // Funções de Validação de Integridade e Domínio
-    // ===============================================================
-
-    // Garante que campos identificadores de autoria correspondam obrigatoriamente ao UID do caminho
     function hasValidComicOwnership(data, userId) {
       return (!('userId' in data) || data.userId == userId)
           && (!('uid' in data) || data.uid == userId)
           && (!('ownerId' in data) || data.ownerId == userId);
     }
 
-    // Impede a transferência de posse, alteração de UID ou mutação do identificador em atualizações
     function isImmutableOwnership() {
       return (!('userId' in resource.data) || (('userId' in request.resource.data) && request.resource.data.userId == resource.data.userId))
           && (!('uid' in resource.data) || (('uid' in request.resource.data) && request.resource.data.uid == resource.data.uid))
@@ -58,8 +29,13 @@ service cloud.firestore {
           && (!('id' in resource.data) || (('id' in request.resource.data) && request.resource.data.id == resource.data.id));
     }
 
-    // Validador de domínio para Quadrinhos (/users/{userId}/comics/{comicId})
-    // Protege contra poluição de campos (hasOnly), ataques de DoS por payloads excessivos e inconsistência de tipos
+    // Bloqueia campos privilegiados de billing/assinatura no doc raiz do usuário
+    function doesNotTouchReservedUserFields() {
+      let reserved = ['plan', 'isPro', 'role', 'subscriptionStatus', 'entitlements', 'admin'];
+      return !request.resource.data.diff(resource == null ? {} : resource.data).affectedKeys().hasAny(reserved);
+    }
+
+    // Validador estrito (100% retrocompatível com todos os campos da v1.x)
     function isValidComic(data, userId) {
       return hasValidComicOwnership(data, userId)
         && data.keys().hasOnly([
@@ -104,12 +80,13 @@ service cloud.firestore {
         && (!('ownerId' in data) || (data.ownerId is string && data.ownerId == userId));
     }
 
-    // Validador de preferências visuais e opções (/users/{userId}/settings/{settingId})
+    // Preferências visuais (+ novo campo 'theme' para os 4 temas oficiais Milkfed)
     function isValidSettings(data) {
       return data.keys().hasOnly([
-          'viewModeBg', 'editModeBg', 'coversModeBg', 'fullCoversModeBg',
+          'theme', 'viewModeBg', 'editModeBg', 'coversModeBg', 'fullCoversModeBg',
           'density', 'hapticFeedback', 'updatedAt', 'userId', 'uid'
         ])
+        && (!('theme' in data) || (data.theme is string && data.theme.size() <= 30))
         && (!('viewModeBg' in data) || (data.viewModeBg is string && data.viewModeBg.size() <= 30))
         && (!('editModeBg' in data) || (data.editModeBg is string && data.editModeBg.size() <= 30))
         && (!('coversModeBg' in data) || (data.coversModeBg is string && data.coversModeBg.size() <= 30))
@@ -119,50 +96,74 @@ service cloud.firestore {
         && (!('updatedAt' in data) || (data.updatedAt is timestamp || (data.updatedAt is string && data.updatedAt.size() <= 50)));
     }
 
-    // ===============================================================
-    // Regras de Acesso por Coleção
-    // ===============================================================
+    // Catálogo Mestre Compartilhado (/catalog_editions/{catalogId})
+    function isValidCatalogEdition(data) {
+      return data.keys().hasOnly([
+          'catalogId', 'title', 'normalizedTitle', 'issueNumber', 'isbn',
+          'coverUrl', 'publisher', 'brazilPublisher', 'startYear', 'mainHero',
+          'synopsis', 'source', 'updatedAt', 'contributedBy'
+        ])
+        && ('title' in data && data.title is string && data.title.size() > 0 && data.title.size() <= 200)
+        && ('normalizedTitle' in data && data.normalizedTitle is string && data.normalizedTitle.size() <= 200)
+        && (!('catalogId' in data) || (data.catalogId is string && data.catalogId.size() <= 200))
+        && (!('issueNumber' in data) || (data.issueNumber is int || data.issueNumber is float))
+        && (!('isbn' in data) || (data.isbn is string && data.isbn.size() <= 30))
+        && (!('coverUrl' in data) || (data.coverUrl is string && data.coverUrl.size() <= 1000 && (data.coverUrl == '' || data.coverUrl.matches('^https://.*') || data.coverUrl.matches('^/api/image-proxy.*'))))
+        && (!('publisher' in data) || (data.publisher is string && data.publisher.size() <= 100))
+        && (!('brazilPublisher' in data) || (data.brazilPublisher is string && data.brazilPublisher.size() <= 100))
+        && (!('startYear' in data) || (data.startYear is string && data.startYear.size() <= 10))
+        && (!('mainHero' in data) || (data.mainHero is string && data.mainHero.size() <= 100))
+        && (!('synopsis' in data) || (data.synopsis is string && data.synopsis.size() <= 4000))
+        && (!('source' in data) || (data.source is string && data.source.size() <= 120))
+        && (!('updatedAt' in data) || (data.updatedAt is timestamp || (data.updatedAt is string && data.updatedAt.size() <= 50)))
+        && (!('contributedBy' in data) || (data.contributedBy is string && data.contributedBy == request.auth.uid));
+    }
 
     // 1. Escopo Isolado de Usuário (/users/{userId})
     match /users/{userId} {
-      // Documento raiz do perfil do usuário: acessível apenas pelo próprio usuário autenticado
-      allow read, write: if isOwner(userId);
+      allow read, delete: if isOwner(userId);
+      allow create, update: if isOwner(userId) && doesNotTouchReservedUserFields();
 
-      // Subcoleção de quadrinhos do usuário (/users/{userId}/comics/{comicId})
       match /comics/{comicId} {
-        // Leitura e exclusão restritas unicamente ao proprietário
         allow read, delete: if isOwner(userId);
-
-        // Criação: exige autenticação do proprietário, campo obrigatório 'name' e validação integral
         allow create: if isOwner(userId)
                       && ('name' in request.resource.data)
                       && isValidComic(request.resource.data, userId);
-
-        // Atualização: exige autenticação do proprietário, preservação de campos imutáveis e validação integral
         allow update: if isOwner(userId)
                       && isImmutableOwnership()
                       && isValidComic(request.resource.data, userId);
       }
 
-      // Subcoleção de configurações visuais (/users/{userId}/settings/{settingId})
       match /settings/{settingId} {
         allow read, delete: if isOwner(userId);
         allow create, update: if isOwner(userId)
                               && isValidSettings(request.resource.data);
       }
+
+      // Entitlements/Billing: somente leitura pelo dono; escrita exclusiva via backend/Admin SDK
+      match /entitlements/{docId} {
+        allow read: if isOwner(userId);
+        allow write: if false;
+      }
     }
 
-    // 2. Coleção Legada / Healthcheck (/comics/{comicId})
-    // Bloqueia categoricamente qualquer gravação, criação ou exclusão.
-    // Permite leitura apenas para usuários autenticados (healthcheck/diagnóstico),
-    // impedindo acesso público não autenticado.
-    match /comics/{comicId} {
+    // 2. Catálogo Mestre Compartilhado (capas URL + metadados curados, sem Base64)
+    // Previne catalog poisoning: atualização restrita ao próprio autor (ou Admin SDK)
+    match /catalog_editions/{catalogId} {
       allow read: if isAuthenticated();
-      allow write: if false;
+      allow create: if isAuthenticated() && isValidCatalogEdition(request.resource.data);
+      allow update: if isAuthenticated()
+                    && resource.data.contributedBy == request.auth.uid
+                    && isValidCatalogEdition(request.resource.data);
+      allow delete: if false;
     }
 
-    // 3. Bloqueio Restritivo Global (Default Deny)
-    // Nega categoricamente leitura e escrita em qualquer outro caminho não especificado
+    // 3. Coleção Legada (/comics/{comicId}) — completamente bloqueada em produção
+    match /comics/{comicId} {
+      allow read, write: if false;
+    }
+
+    // 4. Default Deny global
     match /{document=**} {
       allow read, write: if false;
     }

@@ -116,14 +116,16 @@ async function run() {
     });
   }
 
-  const remoteUrl = `https://${token}@github.com/${username}/${repoName}.git`;
-  console.log('🔗 Configurando remote origin...');
+  // Nunca grava o token em texto claro no .git/config; usa credential helper/env em memória
+  const remoteUrl = `https://github.com/${username}/${repoName}.git`;
+  console.log('🔗 Configurando remote origin sem credenciais na URL...');
   execCommand('git remote remove origin');
   execCommand(`git remote add origin ${remoteUrl}`);
   execCommand('git branch -M main');
 
-  console.log('⬆️ Enviando commits para o GitHub...');
-  const pushResult = execCommand('git push -u origin main --force');
+  console.log('⬆️ Enviando commits para o GitHub (sem --force)...');
+  const authHeader = Buffer.from(`x-access-token:${token}`).toString('base64');
+  execCommand(`git -c http.https://github.com/.extraheader="AUTHORIZATION: basic ${authHeader}" push -u origin main`);
   console.log('✅ Repositório publicado com sucesso no GitHub!');
   console.log(`🌐 Link: https://github.com/${username}/${repoName}`);
 }

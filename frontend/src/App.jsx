@@ -78,15 +78,25 @@ import {
   getCurrentUser,
   clearUserCollection,
   loadUserSettings,
-  saveUserSettings
+  loadUserSettingsAsync,
+  saveUserSettings,
+  uploadIssueCoverToStorage
 } from './firebase';
 import { APP_NAME, APP_VERSION } from './version';
 import { searchIssueCover, searchAllIssueCovers } from './services/scraper';
+import { contributeCatalogEdition } from './services/catalogService';
 import { parseVoiceComicCommand } from './services/voiceParser';
 import { cleanISBN, searchComicByISBN, fetchComicMetadataOnline } from './services/isbnService';
+import {
+  COMIC_TYPES,
+  PUBLISHERS,
+  getPublisherBadgeClass
+} from './utils/comicTaxonomy';
+import { resolveInitialDisplayMode, persistDisplayMode } from './utils/displayMode';
 import AppLogo from './components/AppLogo';
 import AuthScreen from './components/AuthScreen';
 import DrawerMenu from './components/DrawerMenu';
+import HeaderBar from './components/HeaderBar';
 import ProfileModal from './components/ProfileModal';
 import ClearCollectionModal from './components/ClearCollectionModal';
 import SettingsModal, { DEFAULT_USER_SETTINGS } from './components/SettingsModal';
@@ -94,45 +104,24 @@ import VoiceInputModal from './components/VoiceInputModal';
 import SplashScreen from './components/SplashScreen';
 import BarcodeScannerModal from './components/BarcodeScannerModal';
 import MissingDataModal, { analyzeComicMissingData } from './components/MissingDataModal';
-
-const COMIC_TYPES = ['Mensal', 'Especial', 'Minissérie', 'Coleção'];
-const PUBLISHERS = ['Marvel', 'DC', 'Vertigo', 'Crossover', 'Outras'];
+import AboutView from './components/AboutView';
+import LegalModal from './components/LegalModal';
 
 export default function App() {
   const [comics, setComics] = useState([]);
-  
-  // Modo de Operação: 'consulta' (padrão) | 'edicao' | 'capas' (Modo Consulta Capa) | 'capas_total' (Modo Consulta Total com Capas)
-  // Persistência automática do último modo de exibição selecionado
-  const [appMode, setAppMode] = useState(() => {
-    try {
-      const savedMode = localStorage.getItem('hq_collections_app_mode');
-      if (['consulta', 'edicao', 'capas', 'capas_total'].includes(savedMode)) {
-        return savedMode;
-      }
-    } catch (e) {
-      console.warn('Erro ao restaurar appMode:', e);
-    }
-    return 'consulta';
-  });
 
-  // Salvar appMode no localStorage sempre que alterado
+  // Separação ortogonal (v2.0.0):
+  // - displayMode: apenas VISUALIZAÇÃO ('consulta' | 'capas' | 'capas_total')
+  // - isEditMode: toggle independente de EDIÇÃO (sempre inicia false por segurança)
+  const [displayMode, setDisplayMode] = useState(() => resolveInitialDisplayMode());
+  const [isEditMode, setIsEditMode] = useState(false);
+
+  // Salvar apenas o modo de visualização no localStorage
   useEffect(() => {
-    try {
-      localStorage.setItem('hq_collections_app_mode', appMode);
-    } catch (e) {
-      console.warn('Erro ao salvar appMode:', e);
-    }
-  }, [appMode]);
+    persistDisplayMode(displayMode);
+  }, [displayMode]);
 
-  // Alternar ciclicamente entre os 4 modos: Consulta -> Edição -> Consulta Capa -> Consulta Total com Capas -> Consulta
-  const cycleAppMode = () => {
-    setAppMode(prev => {
-      if (prev === 'consulta') return 'edicao';
-      if (prev === 'edicao') return 'capas';
-      if (prev === 'capas') return 'capas_total';
-      return 'consulta';
-    });
-  };
+  const toggleEditMode = () => setIsEditMode(prev => !prev);
 
   // Obter o número da última edição que o colecionador possui (owned ou read)
   const getHighestOwnedIssue = (comic) => {
@@ -323,9 +312,20 @@ export default function App() {
   const [showVoiceModal, setShowVoiceModal] = useState(false);
   const [showMissingDataModal, setShowMissingDataModal] = useState(false);
   const [missingDataTargetComicId, setMissingDataTargetComicId] = useState(null);
+  const [showAboutView, setShowAboutView] = useState(false);
+  const [legalModal, setLegalModal] = useState({ open: false, tab: 'privacy' });
+
+  // Controle de corrida para buscas sequenciais de ISBN
+  const isbnRequestIdRef = useRef(0);
 
   // Configurações Visuais de Fundo e Preferências
   const [userSettings, setUserSettings] = useState(DEFAULT_USER_SETTINGS);
+
+  // Aplica os tokens CSS oficiais do tema Milkfed globalmente no <html>
+  useEffect(() => {
+    const theme = userSettings?.theme || 'dark';
+    document.documentElement.setAttribute('data-theme', theme);
+  }, [userSettings?.theme]);
 
   // Modal de Título de Edição Específica (Minissérie e Coleção no Modo Edição)
   const [issueTitleModal, setIssueTitleModal] = useState(null); // { comic, issueNum, currentTitle }
@@ -376,6 +376,15 @@ export default function App() {
       setUserSettings(prev => ({ ...prev, ...savedSettings }));
     } else {
       setUserSettings(DEFAULT_USER_SETTINGS);
+    }
+
+    // Sincroniza preferências remotas entre dispositivos (sem sobrescrever caso offline)
+    if (currentUser) {
+      loadUserSettingsAsync(userId).then((remoteSettings) => {
+        if (remoteSettings) {
+          setUserSettings(prev => ({ ...prev, ...remoteSettings }));
+        }
+      }).catch(() => {});
     }
 
     setSplashProgress(75);
@@ -875,20 +884,20 @@ export default function App() {
       inputRef.current?.focus();
 
       // Busca assíncrona na web para enriquecer dados da nova HQ (Ano, Editora, Herói e Sinopse)
-      fetchComicMetadataOnline(trimmed, newComic).then(async (meta) => {
-        if (!meta) return;
+      fetchComicMetadataOnline(trimmed, newComic.publisher, newComic).then(async (meta) => {
+        const f = meta?.fields || meta;
+        if (!f) return;
         const freshComic = comicsRef.current.find(c => c.id === newComic.id) || newComic;
-        let changed = false;
-        const enriched = { ...freshComic };
+        const patch = {};
 
-        if (!enriched.startYear && meta.startYear) { enriched.startYear = meta.startYear; changed = true; }
-        if (!enriched.brazilPublisher && meta.brazilPublisher) { enriched.brazilPublisher = meta.brazilPublisher; changed = true; }
-        if ((!enriched.mainHero || enriched.mainHero === '') && meta.mainHero) { enriched.mainHero = meta.mainHero; changed = true; }
-        if ((!enriched.publisher || enriched.publisher === 'Outras') && meta.publisher && meta.publisher !== 'Outras') { enriched.publisher = meta.publisher; changed = true; }
-        if (!enriched.synopsis && meta.synopsis) { enriched.synopsis = meta.synopsis; changed = true; }
+        if (!freshComic.startYear && f.startYear) patch.startYear = f.startYear;
+        if (!freshComic.brazilPublisher && f.brazilPublisher) patch.brazilPublisher = f.brazilPublisher;
+        if (!freshComic.mainHero && f.mainHero) patch.mainHero = f.mainHero;
+        if ((!freshComic.publisher || freshComic.publisher === 'Outras') && f.publisher && f.publisher !== 'Outras') patch.publisher = f.publisher;
+        if (!freshComic.synopsis && f.synopsis) patch.synopsis = f.synopsis;
 
-        if (changed) {
-          const reSaved = await saveComic(enriched);
+        if (Object.keys(patch).length > 0) {
+          const reSaved = await patchComicFields(newComic.id, patch);
           setComics(reSaved);
         }
       }).catch(err => console.warn('Erro ao enriquecer metadados automaticamente:', err));
@@ -921,20 +930,20 @@ export default function App() {
     setIsEnrichingDetailed(true);
     setIsbnFeedback(null);
     try {
-      const meta = await fetchComicMetadataOnline(trimmed, {
+      const meta = await fetchComicMetadataOnline(trimmed, detailedPublisher, {
         startYear: detailedStartYear,
         brazilPublisher: detailedBrazilPublisher,
-        publisher: detailedPublisher,
         mainHero: detailedMainHero,
         synopsis: detailedSynopsis
       });
-      if (meta) {
-        if (meta.startYear && !detailedStartYear) setDetailedStartYear(meta.startYear);
-        if (meta.brazilPublisher && !detailedBrazilPublisher) setDetailedBrazilPublisher(meta.brazilPublisher);
-        if (meta.mainHero && !detailedMainHero) setDetailedMainHero(meta.mainHero);
-        if (meta.publisher && (!detailedPublisher || detailedPublisher === 'Outras')) setDetailedPublisher(meta.publisher);
-        if (meta.synopsis && !detailedSynopsis) setDetailedSynopsis(meta.synopsis);
-        if (meta.coverUrl && !detailedCoverUrl) setDetailedCoverUrl(meta.coverUrl);
+      const f = meta?.fields || meta;
+      if (f && (f.startYear || f.brazilPublisher || f.mainHero || f.publisher || f.synopsis || f.coverUrl)) {
+        if (f.startYear && !detailedStartYear) setDetailedStartYear(f.startYear);
+        if (f.brazilPublisher && !detailedBrazilPublisher) setDetailedBrazilPublisher(f.brazilPublisher);
+        if (f.mainHero && !detailedMainHero) setDetailedMainHero(f.mainHero);
+        if (f.publisher && (!detailedPublisher || detailedPublisher === 'Outras')) setDetailedPublisher(f.publisher);
+        if (f.synopsis && !detailedSynopsis) setDetailedSynopsis(f.synopsis);
+        if (f.coverUrl && !detailedCoverUrl) setDetailedCoverUrl(f.coverUrl);
         setIsbnFeedback({ type: 'success', message: 'Informações complementares localizadas na internet! Revise os campos preenchidos.' });
       } else {
         setIsbnFeedback({ type: 'error', message: 'Não encontramos dados adicionais para este título na web.' });
@@ -988,7 +997,7 @@ export default function App() {
           manualCovers: manual
         };
 
-        const updated = await saveComic(updatedComic);
+        const updated = await saveComic(currentUser?.uid || 'guest', updatedComic, { strict: true });
         setComics(updated);
         setShowDetailedAddModal(false);
         resetDetailedForm();
@@ -996,15 +1005,16 @@ export default function App() {
         return;
       }
 
-      // Nova HQ: cria com a edição indicada marcada como "Tenho" se veio de busca por ISBN
-      const nextPosition = comics.length > 0 
-        ? Math.max(...comics.map(c => typeof c.position === 'number' ? c.position : 0)) + 1 
+      // Nova HQ: cria com startFrom = 1 (a menos que usuário tenha especificado > 1) e marca a edição localizada como "Tenho"
+      const nextPosition = comics.length > 0
+        ? Math.max(...comics.map(c => typeof c.position === 'number' ? c.position : 0)) + 1
         : 0;
 
-      const initialOwned = detailedAutoOwnedIssue ? [detailedAutoOwnedIssue] : [];
-      const initialStates = detailedAutoOwnedIssue ? { [detailedAutoOwnedIssue]: 'owned' } : {};
-      const initialCovers = (detailedAutoOwnedIssue && detailedCoverUrl) ? { [detailedAutoOwnedIssue]: detailedCoverUrl } : {};
-      const initialManual = (detailedAutoOwnedIssue && detailedCoverUrl) ? { [detailedAutoOwnedIssue]: true } : {};
+      const ownedIssueNum = detailedAutoOwnedIssue || (parsedStart > 1 ? parsedStart : null);
+      const initialOwned = ownedIssueNum ? [ownedIssueNum] : [];
+      const initialStates = ownedIssueNum ? { [ownedIssueNum]: 'owned' } : {};
+      const initialCovers = (ownedIssueNum && detailedCoverUrl) ? { [ownedIssueNum]: detailedCoverUrl } : {};
+      const initialManual = (ownedIssueNum && detailedCoverUrl) ? { [ownedIssueNum]: true } : {};
 
       const newComic = {
         id: 'comic_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5),
@@ -1032,86 +1042,107 @@ export default function App() {
         createdAt: new Date().toISOString()
       };
 
-      const updated = await saveComic(newComic);
+      const updated = await saveComic(currentUser?.uid || 'guest', newComic, { strict: true });
       setComics(updated);
       setShowDetailedAddModal(false);
       resetDetailedForm();
       scrollToComic(newComic.id);
 
-      // Se ficaram campos vazios, tenta buscar na web em segundo plano usando comicsRef
+      // Enriquecimento pós-criação usa SEMPRE patchComicFields (nunca sobrescreve alterações concorrentes!)
       if (!newComic.startYear || !newComic.brazilPublisher || !newComic.mainHero || !newComic.synopsis) {
-        fetchComicMetadataOnline(trimmed, newComic).then(async (meta) => {
-          if (!meta) return;
+        fetchComicMetadataOnline(trimmed, newComic.publisher, newComic).then(async (meta) => {
+          const f = meta?.fields || meta;
+          if (!f) return;
           const fresh = comicsRef.current.find(c => c.id === newComic.id) || newComic;
-          let changed = false;
-          const enriched = { ...fresh };
+          const patch = {};
 
-          if (!enriched.startYear && meta.startYear) { enriched.startYear = meta.startYear; changed = true; }
-          if (!enriched.brazilPublisher && meta.brazilPublisher) { enriched.brazilPublisher = meta.brazilPublisher; changed = true; }
-          if (!enriched.mainHero && meta.mainHero) { enriched.mainHero = meta.mainHero; changed = true; }
-          if (!enriched.synopsis && meta.synopsis) { enriched.synopsis = meta.synopsis; changed = true; }
+          if (!fresh.startYear && f.startYear) patch.startYear = f.startYear;
+          if (!fresh.brazilPublisher && f.brazilPublisher) patch.brazilPublisher = f.brazilPublisher;
+          if (!fresh.mainHero && f.mainHero) patch.mainHero = f.mainHero;
+          if (!fresh.synopsis && f.synopsis) patch.synopsis = f.synopsis;
 
-          if (changed) {
-            const reSaved = await saveComic(enriched);
+          if (Object.keys(patch).length > 0) {
+            const reSaved = await patchComicFields(newComic.id, patch);
             setComics(reSaved);
           }
         }).catch(err => console.warn('Erro ao enriquecer após cadastro:', err));
       }
     } catch (err) {
-      console.error('⚠️ Erro ao cadastrar HQ detalhada:', err);
+      console.error('Erro ao cadastrar HQ detalhada:', err);
+      setIsbnFeedback({
+        type: 'error',
+        message: err?.message || 'Não foi possível salvar a HQ. Verifique sua conexão e tente novamente.'
+      });
     }
   };
 
-  // Busca na Internet por ISBN e Preenchimento Automático dos Campos (aguarda confirmação na tela)
+  // Busca por ISBN-10, ISBN-13 ou ISSN-977 (aguarda confirmação explícita antes de salvar)
   const handleSearchISBN = async (codeToSearch) => {
     const raw = codeToSearch || isbnInput;
     const clean = cleanISBN(raw);
-    if (!clean || (clean.length !== 10 && clean.length !== 13)) {
-      setIsbnFeedback({ type: 'error', message: 'Informe um ISBN válido com 10 ou 13 dígitos.' });
+    if (!clean) {
+      setIsbnFeedback({ type: 'error', message: 'Digite ou escaneie um código ISBN/ISSN válido.' });
       return;
     }
 
+    const requestId = ++isbnRequestIdRef.current;
     setIsSearchingIsbn(true);
     setIsbnFeedback(null);
 
     try {
       const data = await searchComicByISBN(clean);
-      if (!data) {
-        setIsbnFeedback({ type: 'error', message: 'Nenhuma HQ encontrada para o ISBN pesquisado.' });
-        setIsSearchingIsbn(false);
+      // Descarta respostas fora de ordem se o usuário iniciou outra busca
+      if (requestId !== isbnRequestIdRef.current) return;
+
+      if (!data || !data.found) {
+        if (data?.isPeriodic && data?.issueNumber) {
+          setDetailedAutoOwnedIssue(data.issueNumber);
+          setDetailedIsbn(data.isbn || clean);
+        }
+        setIsbnFeedback({
+          type: 'error',
+          message: data?.error || 'Nenhuma HQ encontrada para o código pesquisado.'
+        });
         return;
       }
 
-      // Preenche os campos do formulário detalhado com as propriedades normalizadas do isbnService
-      const title = data.name || data.fullTitle || data.title || '';
-      const year = data.startYear || data.year || '';
-      const publisherBR = data.brazilPublisher || data.publisherBrazil || '';
-      const originalPublisher = data.publisher || data.originalPublisher || 'Marvel';
+      // Limpa campos residuais de buscas anteriores antes de preencher os novos valores
+      const title = data.title || data.fullTitle || '';
+      const year = data.startYear || '';
+      const publisherBR = data.brazilPublisher || '';
+      const originalPublisher = data.publisher || 'Outras';
       const hero = data.mainHero || '';
-      const issueNum = data.issueNum || data.issueNumber || 1;
+      const issueNum = data.issueNumber || 1;
       const coverUrl = data.coverUrl || null;
       const synopsis = data.synopsis || '';
 
-      if (title) setDetailedName(title);
-      if (year) setDetailedStartYear(year);
-      if (publisherBR) setDetailedBrazilPublisher(publisherBR);
-      if (originalPublisher) setDetailedPublisher(originalPublisher);
-      if (hero) setDetailedMainHero(hero);
-      if (synopsis) setDetailedSynopsis(synopsis);
-      setDetailedIsbn(clean);
-      setDetailedStartFrom(String(issueNum));
-      if (coverUrl) setDetailedCoverUrl(coverUrl);
+      setDetailedName(title);
+      setDetailedStartYear(year);
+      setDetailedBrazilPublisher(publisherBR);
+      setDetailedPublisher(originalPublisher);
+      setDetailedMainHero(hero);
+      setDetailedSynopsis(synopsis);
+      setDetailedIsbn(data.isbn || clean);
+      // Mantém startFrom = 1 em coleções novas para não ocultar edições 01..10
+      setDetailedStartFrom('1');
+      setDetailedCoverUrl(coverUrl);
       setDetailedAutoOwnedIssue(issueNum);
+      if (data.type && COMIC_TYPES.includes(data.type)) {
+        setDetailedType(data.type);
+      }
 
-      setIsbnFeedback({ 
-        type: 'success', 
-        message: `HQ localizada: "${title}" (Edição #${issueNum})! Os campos e a sinopse foram preenchidos abaixo. Revise as informações e clique em "Cadastrar HQ" para confirmar.` 
+      setIsbnFeedback({
+        type: 'success',
+        message: `Localizada via ${data.source}: "${title}" (Edição #${issueNum}). Revise os campos abaixo e clique em "Cadastrar HQ" para confirmar.`
       });
     } catch (err) {
+      if (requestId !== isbnRequestIdRef.current) return;
       console.warn('Erro ao consultar ISBN:', err);
-      setIsbnFeedback({ type: 'error', message: err.message || 'Erro ao consultar serviço de ISBN.' });
+      setIsbnFeedback({ type: 'error', message: err?.message || 'Erro ao consultar serviço de ISBN.' });
     } finally {
-      setIsSearchingIsbn(false);
+      if (requestId === isbnRequestIdRef.current) {
+        setIsSearchingIsbn(false);
+      }
     }
   };
 
@@ -1122,9 +1153,12 @@ export default function App() {
     handleSearchISBN(decodedText);
   };
 
-  // Ciclo dos 4 Estágios por Edição (Modo Edição)
+  // Ciclo dos 4 Estágios por Edição (Modo Edição em qualquer visualização)
   // none ➔ owned (amarelo) ➔ read (amarelo com borda azul neon) ➔ wishlist (desmarcado com borda pink neon) ➔ none
   const handleCycleIssueState = async (comic, num) => {
+    if (userSettings?.hapticFeedback) {
+      try { navigator.vibrate?.(12); } catch {}
+    }
     // Obter estágio atual
     let currentStage = 'none';
     if (comic.issueStates && (comic.issueStates[num] || comic.issueStates[String(num)])) {
@@ -1353,6 +1387,22 @@ export default function App() {
       return { comic: updatedComic, issueNum: prev.issueNum };
     });
 
+    // Contribui a capa curada (apenas URL HTTPS) ao Catálogo Mestre Compartilhado
+    if (approvedUrl && approvedUrl.startsWith('https://')) {
+      contributeCatalogEdition({
+        isbn: issueNum === 1 ? (comic.isbn || '') : '',
+        title: comic.name,
+        issueNumber: issueNum,
+        coverUrl: approvedUrl,
+        publisher: comic.publisher,
+        brazilPublisher: comic.brazilPublisher,
+        startYear: comic.startYear,
+        mainHero: comic.mainHero,
+        synopsis: comic.synopsis,
+        source: approvedSource || 'Comunidade HQ Collections'
+      }).catch(() => {});
+    }
+
     // Auxilia na escolha de capas para as outras edições da mesma HQ
     propagateSeriesSuggestions(updatedComic, preferredSeries);
   };
@@ -1405,7 +1455,16 @@ export default function App() {
     lockedIssuesRef.current.add(key);
     scrapingQueueRef.current.delete(key);
 
-    const updatedCovers = { ...(comic.issueCovers || {}), [issueNum]: coverUrl };
+    let finalCoverUrl = coverUrl;
+    // Tenta enviar capas locais/coladas (data:image/) para o Firebase Storage; se indisponível, mantém WebP compacto
+    if (typeof coverUrl === 'string' && coverUrl.startsWith('data:image/') && currentUser?.uid) {
+      const uploaded = await uploadIssueCoverToStorage(currentUser.uid, comicId, issueNum, coverUrl);
+      if (uploaded?.uploaded && uploaded.url) {
+        finalCoverUrl = uploaded.url;
+      }
+    }
+
+    const updatedCovers = { ...(comic.issueCovers || {}), [issueNum]: finalCoverUrl };
     const updatedManual = { ...(comic.manualCovers || {}), [issueNum]: true };
     const updatedPending = { ...(comic.pendingCovers || {}) };
     delete updatedPending[issueNum];
@@ -2038,19 +2097,19 @@ export default function App() {
     if (!trimmed) return;
     setIsEnrichingEdit(true);
     try {
-      const meta = await fetchComicMetadataOnline(trimmed, {
+      const meta = await fetchComicMetadataOnline(trimmed, editPublisherInput, {
         startYear: editStartYearInput,
         brazilPublisher: editBrazilPublisherInput,
-        publisher: editPublisherInput,
         mainHero: editMainHeroInput,
         synopsis: editSynopsisInput
       });
-      if (meta) {
-        if (meta.startYear && !editStartYearInput) setEditStartYearInput(meta.startYear);
-        if (meta.brazilPublisher && !editBrazilPublisherInput) setEditBrazilPublisherInput(meta.brazilPublisher);
-        if (meta.mainHero && !editMainHeroInput) setEditMainHeroInput(meta.mainHero);
-        if (meta.publisher && (!editPublisherInput || editPublisherInput === 'Outras')) setEditPublisherInput(meta.publisher);
-        if (meta.synopsis && !editSynopsisInput) setEditSynopsisInput(meta.synopsis);
+      const f = meta?.fields || meta;
+      if (f) {
+        if (f.startYear && !editStartYearInput) setEditStartYearInput(f.startYear);
+        if (f.brazilPublisher && !editBrazilPublisherInput) setEditBrazilPublisherInput(f.brazilPublisher);
+        if (f.mainHero && !editMainHeroInput) setEditMainHeroInput(f.mainHero);
+        if (f.publisher && (!editPublisherInput || editPublisherInput === 'Outras')) setEditPublisherInput(f.publisher);
+        if (f.synopsis && !editSynopsisInput) setEditSynopsisInput(f.synopsis);
       }
     } catch (err) {
       console.warn('Erro ao buscar dados na edição:', err);
@@ -2281,23 +2340,24 @@ export default function App() {
 
     if (needsSynopsis || needsYear || needsBrPub || needsHero) {
       try {
-        const meta = await fetchComicMetadataOnline(target.name, target);
-        if (meta) {
-          if (needsSynopsis && meta.synopsis) {
-            fields.synopsis = meta.synopsis;
-            sources.synopsis = meta.sources?.synopsis || 'Web PT-BR';
+        const meta = await fetchComicMetadataOnline(target.name, target.publisher, target);
+        const f = meta?.fields || meta;
+        if (f) {
+          if (needsSynopsis && f.synopsis) {
+            fields.synopsis = f.synopsis;
+            sources.synopsis = meta?.sources?.synopsis || 'Web PT-BR';
           }
-          if (needsYear && meta.startYear) {
-            fields.startYear = meta.startYear;
-            sources.startYear = meta.sources?.startYear || 'Web PT-BR';
+          if (needsYear && f.startYear) {
+            fields.startYear = f.startYear;
+            sources.startYear = meta?.sources?.startYear || 'Web PT-BR';
           }
-          if (needsBrPub && meta.brazilPublisher) {
-            fields.brazilPublisher = meta.brazilPublisher;
-            sources.brazilPublisher = meta.sources?.brazilPublisher || 'Web PT-BR';
+          if (needsBrPub && f.brazilPublisher) {
+            fields.brazilPublisher = f.brazilPublisher;
+            sources.brazilPublisher = meta?.sources?.brazilPublisher || 'Web PT-BR';
           }
-          if (needsHero && meta.mainHero) {
-            fields.mainHero = meta.mainHero;
-            sources.mainHero = meta.sources?.mainHero || 'Web PT-BR';
+          if (needsHero && f.mainHero) {
+            fields.mainHero = f.mainHero;
+            sources.mainHero = meta?.sources?.mainHero || 'Web PT-BR';
           }
         }
       } catch (err) {
@@ -2396,37 +2456,46 @@ export default function App() {
 
   const format2 = (n) => String(n).padStart(2, '0');
 
-  // Helpers de Estilização por Tipo
+  // Helpers de Estilização por Tipo (contraste forte nos temas Light e Bege Conforto)
   const getTypeBadgeStyle = (type) => {
+    const isLight = userSettings?.theme === 'light' || userSettings?.theme === 'sepia';
     switch (type) {
       case 'Especial':
-        return 'bg-red-500/20 text-red-300 border-red-500/40 hover:bg-red-500/30';
+        return isLight
+          ? 'bg-red-100 text-red-800 border-red-300'
+          : 'bg-red-500/20 text-red-200 border-red-500/40';
       case 'Minissérie':
-        return 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40 hover:bg-emerald-500/30';
+        return isLight
+          ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+          : 'bg-emerald-500/20 text-emerald-200 border-emerald-500/40';
       case 'Coleção':
-        return 'bg-purple-500/20 text-purple-300 border-purple-500/40 hover:bg-purple-500/30';
+        return isLight
+          ? 'bg-amber-100 text-amber-900 border-amber-300'
+          : 'bg-amber-500/20 text-amber-200 border-amber-500/40';
+      case 'Mangá':
+        return isLight
+          ? 'bg-sky-100 text-sky-900 border-sky-300'
+          : 'bg-sky-500/20 text-sky-200 border-sky-500/40';
+      case 'Encadernado':
+      case 'Omnibus':
+      case 'Box':
+        return isLight
+          ? 'bg-stone-200 text-stone-900 border-stone-400'
+          : 'bg-stone-500/25 text-stone-100 border-stone-400/40';
+      case 'One-Shot':
+        return isLight
+          ? 'bg-teal-100 text-teal-900 border-teal-300'
+          : 'bg-teal-500/20 text-teal-200 border-teal-500/40';
       case 'Mensal':
       default:
-        return 'bg-blue-500/20 text-blue-300 border-blue-500/40 hover:bg-blue-500/30';
+        return isLight
+          ? 'bg-blue-100 text-blue-900 border-blue-300'
+          : 'bg-blue-500/20 text-blue-200 border-blue-500/40';
     }
   };
 
-  // Helpers de Estilização por Editora
-  const getPublisherBadgeStyle = (pub) => {
-    switch (pub) {
-      case 'Marvel':
-        return 'bg-red-700 text-white font-black tracking-wider';
-      case 'DC':
-        return 'bg-blue-700 text-white font-black tracking-wider';
-      case 'Vertigo':
-        return 'bg-neutral-800 text-amber-300 border border-amber-500/40 font-bold';
-      case 'Crossover':
-        return 'bg-gradient-to-r from-red-600 via-purple-600 to-blue-600 text-white font-black tracking-wider border border-amber-400/50 shadow-sm';
-      case 'Outras':
-      default:
-        return 'bg-purple-900 text-purple-200 border border-purple-600/40 font-bold';
-    }
-  };
+  // Helpers de Estilização por Editora (reutiliza taxonomia centralizada v2.0.0)
+  const getPublisherBadgeStyle = (pub) => `${getPublisherBadgeClass(pub)} font-bold tracking-wide`;
 
   const hasActiveFilters = filterType !== 'Todos' || filterPublisher !== 'Todas' || filterStatus !== 'Todos' || viewMode !== 'all' || Boolean(searchQuery.trim());
 
@@ -2600,18 +2669,25 @@ export default function App() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [viewingIssueDetail, issueNavigationInfo, fullscreenCover]);
 
-  // Cor de fundo dinâmica a partir das configurações do usuário
+  // Cor de fundo dinâmica a partir dos 4 temas oficiais Milkfed
   const activeBgColor = useMemo(() => {
-    if (appMode === 'edicao') return userSettings.editModeBg || '#0c1e38';
-    if (appMode === 'capas') return userSettings.coversModeBg || '#0b1220';
-    if (appMode === 'capas_total') return userSettings.fullCoversModeBg || '#0b1424';
-    return userSettings.viewModeBg || '#070B14';
-  }, [appMode, userSettings]);
+    const theme = userSettings?.theme || 'dark';
+    if (theme === 'light') return '#F4F6F9';
+    if (theme === 'sepia') return '#F5EFEB';
+    if (theme === 'graphite') return '#1E232B';
+    return '#0F1117';
+  }, [userSettings?.theme]);
+
+  const densityClass = useMemo(() => {
+    if (userSettings?.density === 'compact') return 'p-2 sm:p-2.5 gap-2';
+    if (userSettings?.density === 'relaxed') return 'p-4 sm:p-5 gap-4';
+    return 'p-3 sm:p-3.5 gap-3';
+  }, [userSettings?.density]);
 
   // Tela de Abertura / Splash Screen animada enquanto a base da coleção carrega
   if (!isCollectionLoaded) {
     return (
-      <SplashScreen 
+      <SplashScreen
         progress={splashProgress}
         statusMessage={splashMessage}
         isComplete={splashProgress >= 100}
@@ -2622,7 +2698,7 @@ export default function App() {
   // Se não autenticado e não estiver em modo convidado local, exibe a tela de login/cadastro
   if (!currentUser && !guestMode) {
     return (
-      <AuthScreen 
+      <AuthScreen
         onGuestLogin={() => {
           setGuestMode(true);
           setIsCollectionLoaded(false);
@@ -2632,142 +2708,27 @@ export default function App() {
   }
 
   return (
-    <div 
+    <div
       style={{ backgroundColor: activeBgColor }}
-      className="min-h-screen transition-colors duration-300 flex flex-col font-sans text-slate-100"
+      className="min-h-screen transition-colors duration-200 flex flex-col font-sans text-[var(--text-primary)]"
     >
-      {/* HEADER MOBILE-FIRST COM VERSÃO, MODO E PROGRESSO DE CAPAS */}
-      <header className={`sticky top-0 z-30 backdrop-blur-md border-b px-4 py-2.5 shadow-md transition-colors duration-300 ${
-        appMode === 'edicao' 
-          ? 'bg-[#0e274a]/95 border-cyan-500/40' 
-          : appMode === 'capas'
-          ? 'bg-[#141d30]/95 border-amber-500/40'
-          : appMode === 'capas_total'
-          ? 'bg-[#160d2b]/95 border-indigo-500/40'
-          : 'bg-[#0A0F1D]/95 border-slate-800/80'
-      }`}>
-        <div className="max-w-xl mx-auto flex items-center justify-between gap-2">
-          {/* Botão Logo & Marca com Gatilho do Menu Hambúrguer */}
-          <button
-            type="button"
-            onClick={() => setShowDrawerMenu(true)}
-            className="flex items-center space-x-2.5 min-w-0 text-left group cursor-pointer hover:opacity-95 transition"
-            title="Abrir Menu Principal (Meu Perfil, Configurações, Entrada por Voz...)"
-          >
-            <div className="relative shrink-0">
-              <AppLogo size="md" showGlow={true} mode={appMode} />
-              <div className="absolute -top-1 -right-1 w-4 h-4 bg-slate-950 border border-slate-700 rounded-full flex items-center justify-center text-amber-400 shadow">
-                <Menu className="w-2.5 h-2.5" />
-              </div>
-            </div>
-            <div className="truncate">
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <h1 className="text-base sm:text-lg font-black tracking-tight text-white leading-tight flex items-center gap-1">
-                  <span>{APP_NAME}</span>
-                  <ChevronDown className="w-3.5 h-3.5 text-slate-400 group-hover:text-amber-400 transition" />
-                </h1>
-                <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-slate-800 text-amber-400 border border-slate-700 shrink-0">
-                  v{APP_VERSION}
-                </span>
-                <span className="text-[10px] uppercase font-bold px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-400 border border-amber-500/20 shrink-0">
-                  Mobile
-                </span>
-              </div>
-              <p className="text-[11px] text-slate-400 leading-none mt-0.5 truncate">
-                {currentUser?.displayName ? `Olá, ${currentUser.displayName}` : currentUser?.email ? `Olá, ${currentUser.email.split('@')[0]}` : 'Controle Ágil de Coleções'}
-              </p>
-            </div>
-          </button>
+      <HeaderBar
+        currentUser={currentUser}
+        displayMode={displayMode}
+        onChangeDisplayMode={setDisplayMode}
+        isEditMode={isEditMode}
+        onToggleEditMode={toggleEditMode}
+        coverStats={coverStats}
+        isScrapingActive={isScrapingActive}
+        onOpenCoverSearch={() => setShowCoverSearchModal(true)}
+        onOpenDrawer={() => setShowDrawerMenu(true)}
+        connectionStatus={connectionStatus}
+        totalComics={totalComics}
+        totalIssuesOwned={totalIssuesOwned}
+      />
 
-          {/* ÁREA DIREITA DO HEADER: MODO + PROGRESSO DE CAPAS + CONEXÃO & STATS */}
-          <div className="flex items-center gap-2 shrink-0">
-            {/* Indicador de Progresso de Busca de Capas (Apenas Ícone e % sem texto "Capas", Clicável) */}
-            <button 
-              type="button"
-              onClick={() => setShowCoverSearchModal(true)}
-              className={`flex items-center gap-1.5 px-2 py-1.5 rounded-xl text-xs border transition shadow-sm active:scale-95 cursor-pointer ${
-                isScrapingActive
-                  ? 'bg-amber-500/20 border-amber-500/60 text-amber-300 hover:bg-amber-500/30'
-                  : 'bg-slate-900/80 hover:bg-slate-800 border-slate-800 text-slate-300'
-              }`}
-              title={`Capas fixadas: ${coverStats.percentage}% (${coverStats.fixedCount}/${coverStats.totalIssues} edições com capa oficial) - Toque para detalhes`}
-              aria-label="Status da busca de capas"
-            >
-              <ImageIcon className={`w-3.5 h-3.5 text-amber-400 shrink-0 ${isScrapingActive ? 'animate-pulse' : ''}`} />
-              <span className="font-black text-[11px] text-amber-400">
-                {coverStats.percentage}%
-              </span>
-              {isScrapingActive && (
-                <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-ping shrink-0" />
-              )}
-            </button>
-
-            {/* Botão de Alternância de Modo (Consulta / Edição / Consulta Capa / Consulta Total com Capas) - Somente Ícone */}
-            <button
-              type="button"
-              onClick={cycleAppMode}
-              className={`p-2 rounded-xl border text-xs font-bold transition flex items-center justify-center active:scale-95 shadow-sm cursor-pointer ${
-                appMode === 'edicao'
-                  ? 'bg-cyan-500 hover:bg-cyan-400 text-slate-950 border-cyan-300 shadow-cyan-500/30'
-                  : appMode === 'capas'
-                  ? 'bg-amber-500 hover:bg-amber-400 text-slate-950 border-amber-300 shadow-amber-500/30'
-                  : appMode === 'capas_total'
-                  ? 'bg-indigo-600 hover:bg-indigo-500 text-white border-indigo-400 shadow-indigo-600/30'
-                  : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
-              }`}
-              title={
-                appMode === 'consulta'
-                  ? 'Modo Consulta Ativo (Toque para entrar no Modo Edição)'
-                  : appMode === 'edicao'
-                  ? 'Modo Edição Ativo (Toque para entrar no Modo Consulta Capa)'
-                  : appMode === 'capas'
-                  ? 'Modo Consulta Capa Ativo (Toque para entrar no Modo Consulta Total com Capas)'
-                  : 'Modo Consulta Total com Capas Ativo (Toque para voltar ao Modo Consulta)'
-              }
-              aria-label={
-                appMode === 'consulta'
-                  ? 'Modo Consulta'
-                  : appMode === 'edicao'
-                  ? 'Modo Edição'
-                  : appMode === 'capas'
-                  ? 'Modo Consulta Capa'
-                  : 'Modo Consulta Total com Capas'
-              }
-            >
-              {appMode === 'edicao' ? (
-                <Pencil className="w-4 h-4 stroke-[2.5]" />
-              ) : appMode === 'capas' ? (
-                <ScanEye className="w-4 h-4 stroke-[2.5]" />
-              ) : appMode === 'capas_total' ? (
-                <LayoutGrid className="w-4 h-4 stroke-[2.5]" />
-              ) : (
-                <Eye className="w-4 h-4 stroke-[2.5]" />
-              )}
-            </button>
-
-            {/* BADGE DE CONEXÃO & ESTATÍSTICAS RESTAURADO */}
-            <div className="flex flex-col items-end text-right border-l border-slate-700/60 pl-2 shrink-0">
-              <div className="flex items-center gap-1 text-[11px]">
-                {connectionStatus.status === 'connected' ? (
-                  <span className="flex items-center gap-1 text-emerald-400 font-medium">
-                    <Cloud className="w-3 h-3" /> <span className="hidden xs:inline">Nuvem</span>
-                  </span>
-                ) : (
-                  <span className="flex items-center gap-1 text-amber-400 font-medium" title={connectionStatus.message}>
-                    <HardDrive className="w-3 h-3" /> <span className="hidden xs:inline">Local</span>
-                  </span>
-                )}
-              </div>
-              <div className="text-[10px] text-slate-400">
-                <span className="text-white font-semibold">{totalComics}</span> HQs • <span className="text-amber-400 font-semibold">{totalIssuesOwned}</span> ed.
-              </div>
-            </div>
-          </div>
-        </div>
-      </header>
-
-      {/* CONTEÚDO PRINCIPAL - TELA ÚNICA */}
-      <main className="flex-1 max-w-xl w-full mx-auto p-3.5 sm:p-4 space-y-3.5">
+      {/* CONTEÚDO PRINCIPAL - RESPONSIVO MOBILE-FIRST + DESKTOP (max-w-6xl) */}
+      <main className="flex-1 max-w-6xl w-full mx-auto p-3.5 sm:p-5 space-y-4">
 
         {/* BANNER/TOAST DE NOTIFICAÇÃO DISCRETA DE ALINHAMENTO DE SÉRIE */}
         {seriesToast && (
@@ -2880,10 +2841,10 @@ export default function App() {
         
         {/* BARRA DE ADICIONAR NOVO TÍTULO COM TIPO, EDITORA, INÍCIO E BOTÃO DETALHADO (EXPANSÍVEL) */}
         {isAddFormExpanded && (
-          <section className={`p-3 rounded-2xl border shadow-xl space-y-2.5 transition animate-fadeIn ${
-            appMode === 'edicao' 
-              ? 'bg-[#132c50] border-cyan-700/50' 
-              : 'bg-[#12192B] border-slate-700/70'
+          <section className={`p-3.5 rounded-2xl border shadow-sm space-y-2.5 transition ${
+            isEditMode
+              ? 'surface-card border-[var(--accent)]/50'
+              : 'surface-card border-[var(--border-subtle)]'
           }`}>
           <form onSubmit={handleAddComic} className="space-y-2">
             <div className="flex gap-1.5">
@@ -3231,12 +3192,12 @@ export default function App() {
                   : 'Tente alterar os filtros ou o termo de busca.'}
               </p>
             </div>
-          ) : appMode === 'capas' ? (
-            /* MODO CONSULTA CAPA: GRID DE CARDS MENORES COM A CAPA DA ÚLTIMA EDIÇÃO QUE TENHO */
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5 sm:gap-3">
+          ) : displayMode === 'capas' ? (
+            /* MODO CONSULTA CAPA: GRID RESPONSIVO DE CARDS COM A CAPA DA ÚLTIMA EDIÇÃO QUE TENHO */
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2.5 sm:gap-3.5">
               {sortedAndFilteredComics.map((comic, index) => {
                 const lastIssueNum = getHighestOwnedIssue(comic);
-                const coverUrl = lastIssueNum 
+                const coverUrl = lastIssueNum
                   ? (comic.issueCovers?.[lastIssueNum] || comic.pendingCovers?.[lastIssueNum]?.coverUrl || null)
                   : null;
 
@@ -3244,26 +3205,41 @@ export default function App() {
                   <div
                     key={comic.id}
                     id={`comic-card-${comic.id}`}
-                    draggable
-                    onDragStart={(e) => handleDragStart(e, index)}
-                    onDragOver={(e) => handleDragOver(e, index)}
-                    onDrop={(e) => handleDrop(e, index)}
+                    draggable={isEditMode}
+                    onDragStart={(e) => isEditMode && handleDragStart(e, index)}
+                    onDragOver={(e) => isEditMode && handleDragOver(e, index)}
+                    onDrop={(e) => isEditMode && handleDrop(e, index)}
                     onDragEnd={handleDragEnd}
                     onClick={() => {
                       const targetIssue = lastIssueNum || (comic.startFrom || 1);
                       setViewingIssueDetail({ comic, issueNum: targetIssue });
                     }}
-                    className={`bg-[#101726] border border-slate-800 hover:border-amber-400/60 rounded-2xl p-2 sm:p-2.5 flex flex-col justify-between shadow-lg hover:shadow-amber-500/10 transition-all duration-200 cursor-pointer group active:scale-[0.98] ${
-                      dragOverIndex === index ? 'ring-2 ring-amber-400' : ''
+                    className={`surface-card border border-[var(--border-subtle)] hover:border-[var(--accent)] rounded-2xl p-2 sm:p-2.5 flex flex-col justify-between shadow-sm transition-all duration-200 cursor-pointer group active:scale-[0.98] relative ${
+                      dragOverIndex === index ? 'ring-2 ring-[var(--accent)]' : ''
                     } ${draggedIndex === index ? 'opacity-40 scale-[0.98]' : 'opacity-100'}`}
                   >
+                    {isEditMode && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleStartEdit(comic);
+                        }}
+                        aria-label={`Editar ${comic.name}`}
+                        title="Editar detalhes da HQ"
+                        className="absolute top-3 left-3 z-20 w-7 h-7 rounded-lg bg-black/80 text-white hover:bg-[var(--accent)] flex items-center justify-center border border-white/20 transition"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                     {/* CAPA DA ÚLTIMA EDIÇÃO (Proporção 2:3) */}
-                    <div className="w-full aspect-[2/3] rounded-xl overflow-hidden bg-slate-950 border border-slate-800/80 relative mb-2 shadow-inner flex items-center justify-center">
+                    <div className="w-full aspect-[2/3] rounded-xl overflow-hidden bg-[var(--bg-elevated)] border border-[var(--border-subtle)] relative mb-2 flex items-center justify-center">
                       {coverUrl ? (
                         <>
                           <img
                             src={coverUrl}
                             alt={`Capa ${comic.name} #${lastIssueNum}`}
+                            referrerPolicy="no-referrer"
                             className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                             loading="lazy"
                           />
@@ -3335,24 +3311,27 @@ export default function App() {
               })}
             </div>
           ) : (
-            sortedAndFilteredComics.map((comic, index) => (
+            <div className={displayMode === 'consulta' ? 'grid grid-cols-1 lg:grid-cols-2 gap-3' : 'space-y-3'}>
+            {sortedAndFilteredComics.map((comic, index) => (
               <div
                 key={comic.id}
                 id={`comic-card-${comic.id}`}
-                draggable
-                onDragStart={(e) => handleDragStart(e, index)}
-                onDragOver={(e) => handleDragOver(e, index)}
-                onDrop={(e) => handleDrop(e, index)}
+                draggable={isEditMode}
+                onDragStart={(e) => isEditMode && handleDragStart(e, index)}
+                onDragOver={(e) => isEditMode && handleDragOver(e, index)}
+                onDrop={(e) => isEditMode && handleDrop(e, index)}
                 onDragEnd={handleDragEnd}
                 className={`transition-all duration-150 ${
-                  dragOverIndex === index ? 'border-t-4 border-amber-400 pt-1' : ''
+                  dragOverIndex === index ? 'border-t-4 border-[var(--accent)] pt-1' : ''
                 } ${draggedIndex === index ? 'opacity-40 scale-[0.98]' : 'opacity-100'}`}
               >
-                <ComicRow 
-                  comic={comic} 
+                <ComicRow
+                  comic={comic}
                   index={index}
                   totalItems={sortedAndFilteredComics.length}
-                  appMode={appMode}
+                  displayMode={displayMode}
+                  isEditMode={isEditMode}
+                  densityClass={densityClass}
                   viewMode={viewMode}
                   onCycleIssueState={(num) => handleCycleIssueState(comic, num)}
                   onViewIssueDetail={(num) => setViewingIssueDetail({ comic, issueNum: num })}
@@ -3373,7 +3352,8 @@ export default function App() {
                   format2={format2}
                 />
               </div>
-            ))
+            ))}
+            </div>
           )}
         </section>
       </main>
@@ -3567,7 +3547,7 @@ export default function App() {
 
               {detailedCoverUrl && (
                 <div className="flex items-center gap-2.5 p-2.5 bg-slate-900/90 border border-slate-700/80 rounded-xl animate-fadeIn">
-                  <img src={detailedCoverUrl} alt="Capa da HQ" className="w-10 h-14 object-cover rounded-lg border border-slate-700 shrink-0 shadow" />
+                  <img referrerPolicy="no-referrer" src={detailedCoverUrl} alt="Capa da HQ" className="w-10 h-14 object-cover rounded-lg border border-slate-700 shrink-0 shadow" />
                   <div className="text-[11px] min-w-0">
                     <span className="text-emerald-400 font-bold flex items-center gap-1">
                       <Check className="w-3 h-3 stroke-[3]" /> Capa Localizada via ISBN
@@ -3764,7 +3744,7 @@ export default function App() {
                     title="Clique para ampliar a capa em tela cheia"
                     aria-label="Ampliar capa em tela cheia"
                   >
-                    <img 
+                    <img referrerPolicy="no-referrer" 
                       src={viewingIssueDetail.comic.issueCovers[viewingIssueDetail.issueNum]} 
                       alt={`Capa da edição #${viewingIssueDetail.issueNum}`}
                       className="w-full h-auto max-h-[300px] object-cover transition duration-300 group-hover:scale-105"
@@ -3844,7 +3824,7 @@ export default function App() {
                     title="Clique para ampliar a capa em tela cheia"
                     aria-label="Ampliar capa em tela cheia"
                   >
-                    <img 
+                    <img referrerPolicy="no-referrer" 
                       src={viewingIssueDetail.comic.pendingCovers[viewingIssueDetail.issueNum].coverUrl} 
                       alt="Capa pendente de aprovação"
                       className="w-full h-auto max-h-[300px] object-cover transition duration-300 group-hover:scale-105"
@@ -4008,7 +3988,7 @@ export default function App() {
                               title={`Selecionar: ${cand.title || 'Capa'} (${cand.year || ''})`}
                             >
                               <div className="w-full aspect-[2/3] rounded-lg overflow-hidden bg-slate-900 border border-slate-800 relative">
-                                <img
+                                <img referrerPolicy="no-referrer"
                                   src={cand.coverUrl}
                                   alt={cand.title || 'Capa'}
                                   className="w-full h-full object-cover transition group-hover:scale-105"
@@ -4147,7 +4127,7 @@ export default function App() {
           onClick={() => setFullscreenCover(null)}
           className="fixed inset-0 z-[80] bg-black/95 backdrop-blur-md flex flex-col items-center justify-center p-3 sm:p-6 cursor-zoom-out animate-fadeIn select-none"
         >
-          <img
+          <img referrerPolicy="no-referrer"
             src={fullscreenCover.url}
             alt={`Capa ampliada ${fullscreenCover.title} #${format2(fullscreenCover.issueNum)}`}
             className="max-w-[96vw] max-h-[88vh] w-auto h-auto object-contain rounded-xl shadow-2xl border border-slate-700/70"
@@ -4191,7 +4171,7 @@ export default function App() {
               <div className="space-y-4 text-center">
                 <div className="p-3 bg-slate-950/80 rounded-2xl border border-slate-800 flex flex-col items-center">
                   <div className="relative group max-w-[220px] rounded-xl overflow-hidden shadow-2xl border-2 border-cyan-400 bg-slate-900">
-                    <img 
+                    <img referrerPolicy="no-referrer" 
                       src={pastedCoverUrl} 
                       alt="Capa colada da área de transferência"
                       className="w-full h-auto max-h-[320px] object-cover"
@@ -4289,8 +4269,13 @@ export default function App() {
                       value={pasteUrlInput}
                       onChange={(e) => setPasteUrlInput(e.target.value)}
                       onKeyDown={(e) => {
-                        if (e.key === 'Enter' && pasteUrlInput.trim()) {
-                          setPastedCoverUrl(pasteUrlInput.trim());
+                        const raw = pasteUrlInput.trim();
+                        if (e.key === 'Enter' && raw) {
+                          if (!raw.startsWith('https://')) {
+                            alert('Informe uma URL segura iniciando com https://');
+                            return;
+                          }
+                          setPastedCoverUrl(raw);
                           setPasteUrlInput('');
                         }
                       }}
@@ -4300,8 +4285,13 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => {
-                        if (pasteUrlInput.trim()) {
-                          setPastedCoverUrl(pasteUrlInput.trim());
+                        const raw = pasteUrlInput.trim();
+                        if (raw) {
+                          if (!raw.startsWith('https://')) {
+                            alert('Informe uma URL segura iniciando com https://');
+                            return;
+                          }
+                          setPastedCoverUrl(raw);
                           setPasteUrlInput('');
                         }
                       }}
@@ -4875,7 +4865,7 @@ export default function App() {
                         {/* Miniatura ou Placeholder */}
                         <div className="w-10 h-14 rounded-lg bg-slate-900 border border-slate-800 overflow-hidden shrink-0 flex items-center justify-center relative">
                           {item.coverUrl ? (
-                            <img 
+                            <img referrerPolicy="no-referrer" 
                               src={item.coverUrl} 
                               alt={`${item.comicName} #${item.issueNum}`} 
                               className="w-full h-full object-cover"
@@ -5088,7 +5078,7 @@ export default function App() {
                                       title="Clique para definir esta capa como sugestão pendente"
                                     >
                                       <div className="w-full aspect-[2/3] rounded-lg overflow-hidden bg-slate-950 relative border border-slate-800/80">
-                                        <img
+                                        <img referrerPolicy="no-referrer"
                                           src={cand.coverUrl}
                                           alt={cand.title || `Opção ${cIdx + 1}`}
                                           className="w-full h-full object-cover group-hover:scale-105 transition-transform"
@@ -5165,7 +5155,7 @@ export default function App() {
 
             {unlinkConfirmation.coverUrl ? (
               <div className="flex items-center gap-3 bg-slate-950/70 p-2.5 rounded-xl border border-slate-800">
-                <img 
+                <img referrerPolicy="no-referrer" 
                   src={unlinkConfirmation.coverUrl} 
                   alt="Capa a desvincular" 
                   className="w-12 h-16 object-cover rounded-lg border border-slate-700 shrink-0" 
@@ -5216,7 +5206,22 @@ export default function App() {
           setMissingDataTargetComicId(null);
           setShowMissingDataModal(true);
         }}
+        onOpenAbout={() => setShowAboutView(true)}
+        onOpenLegal={() => setLegalModal({ open: true, tab: 'privacy' })}
         onLogout={handleLogout}
+      />
+
+      {/* TELA INSTITUCIONAL SOBRE (MILKFED DEVS && REQS LORDS) */}
+      <AboutView
+        isOpen={showAboutView}
+        onClose={() => setShowAboutView(false)}
+      />
+
+      {/* MODAL LEGAL (TERMOS DE USO E PRIVACIDADE LGPD) */}
+      <LegalModal
+        isOpen={legalModal.open}
+        initialTab={legalModal.tab}
+        onClose={() => setLegalModal(prev => ({ ...prev, open: false }))}
       />
 
       {/* CENTRAL COMPLETAR DADOS FALTANTES (BUSCA + REVISÃO E CONFIRMAÇÃO) */}
@@ -5237,9 +5242,16 @@ export default function App() {
         isOpen={showProfileModal}
         onClose={() => setShowProfileModal(false)}
         currentUser={currentUser}
+        comics={comics}
         onOpenClearConfirm={() => setShowClearConfirmModal(true)}
+        onOpenLegal={() => setLegalModal({ open: true, tab: 'privacy' })}
         onProfileUpdated={() => {
           setCurrentUser(getCurrentUser());
+        }}
+        onAccountDeleted={() => {
+          setComics([]);
+          setCurrentUser(null);
+          setGuestMode(false);
         }}
       />
 
@@ -5273,26 +5285,28 @@ export default function App() {
 /**
  * Componente de Linha de Quadrinho com 4 Estágios, 10 Bolinhas Estritas em 1 Linha e Botões de Largura Fixa
  */
-function ComicRow({ 
-  comic, 
+function ComicRow({
+  comic,
   index,
   totalItems,
-  appMode,
+  displayMode,
+  isEditMode,
+  densityClass,
   viewMode,
-  onCycleIssueState, 
+  onCycleIssueState,
   onViewIssueDetail,
-  onToggleChunkExpand, 
+  onToggleChunkExpand,
   onToggleHiddenChunks,
-  onToggleComplete, 
+  onToggleComplete,
   onCycleType,
   onCyclePublisher,
-  onStartEdit, 
+  onStartEdit,
   onOpenMissingData,
   onOpenIssueTitleModal,
   onMoveCard,
   getTypeBadgeStyle,
   getPublisherBadgeStyle,
-  format2 
+  format2
 }) {
   const missingAnalysis = useMemo(() => analyzeComicMissingData(comic), [comic]);
   const ownedSet = useMemo(() => new Set(comic.ownedNumbers || []), [comic.ownedNumbers]);
@@ -5310,16 +5324,33 @@ function ComicRow({
   const supportsIssueTitles = comicType === 'Minissérie' || comicType === 'Coleção';
 
   const getCardThemeClasses = (type) => {
+    const isLightTheme = typeof document !== 'undefined' && ['light', 'sepia'].includes(document.documentElement.getAttribute('data-theme'));
+    if (isLightTheme) {
+      switch (type) {
+        case 'Especial':
+          return 'bg-[var(--bg-surface)] border-red-400/70 hover:border-red-500';
+        case 'Minissérie':
+          return 'bg-[var(--bg-surface)] border-emerald-500/70 hover:border-emerald-600';
+        case 'Coleção':
+          return 'bg-[var(--bg-surface)] border-amber-500/70 hover:border-amber-600';
+        case 'Mangá':
+          return 'bg-[var(--bg-surface)] border-sky-500/70 hover:border-sky-600';
+        default:
+          return 'bg-[var(--bg-surface)] border-[var(--border-subtle)] hover:border-[var(--accent)]';
+      }
+    }
     switch (type) {
       case 'Especial':
-        return 'bg-[#220B10] border-red-950/80 hover:border-red-800/80 shadow-red-950/20';
+        return 'bg-[#220B10] border-red-900/70 hover:border-red-700';
       case 'Minissérie':
-        return 'bg-[#0B2117] border-emerald-950/80 hover:border-emerald-800/80 shadow-emerald-950/20';
+        return 'bg-[#0B2117] border-emerald-900/70 hover:border-emerald-700';
       case 'Coleção':
-        return 'bg-[#200A2C] border-purple-950/80 hover:border-purple-800/80 shadow-purple-950/30';
+        return 'bg-[#1B1726] border-amber-900/50 hover:border-amber-700';
+      case 'Mangá':
+        return 'bg-[#0F1E2E] border-sky-900/70 hover:border-sky-700';
       case 'Mensal':
       default:
-        return 'bg-[#0E1A30] border-blue-950/80 hover:border-blue-800/80 shadow-blue-950/20';
+        return 'bg-[var(--bg-surface)] border-[var(--border-subtle)] hover:border-[var(--accent)]/60';
     }
   };
 
@@ -5392,15 +5423,31 @@ function ComicRow({
     }
 
     return (
-      <button
+      <div
         key={n}
-        type="button"
-        onClick={() => onViewIssueDetail(n)}
+        role="button"
+        tabIndex={0}
+        onClick={() => {
+          if (isEditMode) {
+            onCycleIssueState(n);
+          } else {
+            onViewIssueDetail(n);
+          }
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            if (isEditMode) onCycleIssueState(n);
+            else onViewIssueDetail(n);
+          }
+        }}
         className={`group relative w-full aspect-[2/3] rounded-lg overflow-hidden transition-all duration-200 active:scale-95 cursor-pointer flex flex-col justify-between ${stageBorderClasses} ${stageBgClasses}`}
         title={
-          specificTitle 
-            ? `Edição #${format2(n)}: ${specificTitle} [${stage === 'read' ? 'Tenho e Já Li' : stage === 'owned' ? 'Tenho' : stage === 'wishlist' ? 'Quero Comprar' : 'Não Pretendo'}]${hasPendingSeries ? ' [⚡ Sugestão da Série Disponível]' : ''}`
-            : `Edição #${format2(n)} [${stage === 'read' ? 'Tenho e Já Li' : stage === 'owned' ? 'Tenho' : stage === 'wishlist' ? 'Quero Comprar' : 'Não Pretendo'}]${hasPendingSeries ? ' [⚡ Sugestão da Série Disponível]' : ''}`
+          isEditMode
+            ? `Edição #${format2(n)} — Toque para alternar estágio (Tenho / Lido / Desejo / Nada)`
+            : specificTitle
+              ? `Edição #${format2(n)}: ${specificTitle}`
+              : `Edição #${format2(n)} — Toque para detalhes`
         }
       >
         {/* Capa ou Placeholder Temático */}
@@ -5408,14 +5455,42 @@ function ComicRow({
           <img
             src={coverUrl}
             alt={`Capa ${comic.name} #${format2(n)}`}
+            referrerPolicy="no-referrer"
+            onError={(e) => {
+              const img = e.currentTarget;
+              const currentSrc = img.getAttribute('src') || '';
+              if (currentSrc.includes('static.wikia.nocookie.net') && !img.dataset.proxied) {
+                img.dataset.proxied = '1';
+                img.src = `/api/image-proxy?url=${encodeURIComponent(currentSrc)}`;
+              } else {
+                // Evita texto alt sobrepor o micro-botão de olho na minicapa
+                img.style.display = 'none';
+              }
+            }}
             className={`w-full h-full object-cover group-hover:scale-105 transition-transform duration-300 ${!fixedCoverUrl && pendingCoverUrl ? 'opacity-70' : 'opacity-100'}`}
             loading="lazy"
           />
         ) : (
-          <div className="w-full h-full flex flex-col items-center justify-center p-1 text-slate-500 bg-gradient-to-b from-slate-900/90 to-slate-950">
-            <BookOpen className="w-4 h-4 sm:w-5 sm:h-5 text-slate-600 mb-0.5 group-hover:text-slate-400 transition" />
-            <span className="text-[8px] text-slate-500 font-mono">Sem Capa</span>
+          <div className="w-full h-full flex flex-col items-center justify-center p-1 text-slate-400 bg-gradient-to-b from-slate-900/90 to-slate-950">
+            <BookOpen className="w-4 h-4 sm:w-5 sm:h-5 text-slate-500 mb-0.5" />
+            <span className="text-[8px] text-slate-400 font-mono">Sem Capa</span>
           </div>
+        )}
+
+        {/* Micro-botão Olho para abrir detalhes sem sair do Modo Edição */}
+        {isEditMode && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onViewIssueDetail(n);
+            }}
+            aria-label={`Ver detalhes da edição #${format2(n)}`}
+            title="Abrir detalhes da edição"
+            className="absolute top-1 left-1 z-20 w-5 h-5 rounded bg-black/80 text-white hover:bg-[var(--accent)] flex items-center justify-center border border-white/25 transition"
+          >
+            <Eye className="w-3 h-3" />
+          </button>
         )}
 
         {/* Indicadores no Topo: Ponto Verde de Capa Fixada ou Raio Pulsante de Sugestão da Série */}
@@ -5436,13 +5511,13 @@ function ComicRow({
           )}
         </div>
 
-        {/* Número da Edição no Canto Inferior Esquerdo da Capa (Requisito Estrito do Usuário) */}
+        {/* Número da Edição no Canto Inferior Esquerdo da Capa */}
         <div className="absolute bottom-1 left-1 pointer-events-none z-10">
           <span className="bg-slate-950/90 backdrop-blur-sm border border-slate-700/90 px-1.5 py-0.5 rounded text-[10px] sm:text-[11px] font-mono font-black text-amber-300 shadow-md leading-none flex items-center">
             #{format2(n)}
           </span>
         </div>
-      </button>
+      </div>
     );
   };
 
@@ -5480,31 +5555,39 @@ function ComicRow({
           )}
         </div>
 
-        <div className="flex-1 p-3 sm:p-3.5 space-y-2.5 min-w-0">
+        <div className={`flex-1 space-y-2.5 min-w-0 ${densityClass || 'p-3 sm:p-3.5'}`}>
           {/* LINHA 1: SOMENTE O TÍTULO */}
         <div className="flex items-center gap-1.5 min-w-0">
-          <div className="flex items-center gap-0.5 text-slate-500 shrink-0">
-            <span className="cursor-grab active:cursor-grabbing p-1 hover:text-white" title="Arraste para reordenar">
-              <GripVertical className="w-4 h-4" />
-            </span>
-            <button onClick={() => onMoveCard('up')} disabled={index === 0} className="disabled:opacity-20 hover:text-white p-0.5">
-              <ArrowUp className="w-3 h-3" />
-            </button>
-            <button onClick={() => onMoveCard('down')} disabled={index === totalItems - 1} className="disabled:opacity-20 hover:text-white p-0.5">
-              <ArrowDown className="w-3 h-3" />
-            </button>
-          </div>
+          {isEditMode && (
+            <div className="flex items-center gap-0.5 text-[var(--text-muted)] shrink-0">
+              <span className="cursor-grab active:cursor-grabbing p-1 hover:text-[var(--text-primary)]" title="Arraste para reordenar">
+                <GripVertical className="w-4 h-4" />
+              </span>
+              <button onClick={() => onMoveCard('up')} disabled={index === 0} className="disabled:opacity-20 hover:text-[var(--text-primary)] p-0.5" aria-label="Mover para cima">
+                <ArrowUp className="w-3 h-3" />
+              </button>
+              <button onClick={() => onMoveCard('down')} disabled={index === totalItems - 1} className="disabled:opacity-20 hover:text-[var(--text-primary)] p-0.5" aria-label="Mover para baixo">
+                <ArrowDown className="w-3 h-3" />
+              </button>
+            </div>
+          )}
 
-          <button
-            onClick={onStartEdit}
-            className="text-left font-bold text-sm text-white hover:text-amber-400 transition truncate flex items-center gap-1.5 min-w-0 flex-1"
-            title="Clique para editar detalhes desta HQ"
-          >
-            <span className="truncate">{comic.name}</span>
-            <Edit3 className="w-3 h-3 text-slate-500 shrink-0" />
-          </button>
+          {isEditMode ? (
+            <button
+              onClick={onStartEdit}
+              className="text-left font-bold text-sm text-[var(--text-primary)] hover:text-[var(--accent)] transition truncate flex items-center gap-1.5 min-w-0 flex-1"
+              title="Clique para editar detalhes desta HQ"
+            >
+              <span className="truncate">{comic.name}</span>
+              <Edit3 className="w-3 h-3 text-[var(--text-muted)] shrink-0" />
+            </button>
+          ) : (
+            <div className="text-left font-bold text-sm text-[var(--text-primary)] truncate min-w-0 flex-1" title={comic.name}>
+              {comic.name}
+            </div>
+          )}
 
-          {missingAnalysis.hasMissingMetadata && (
+          {isEditMode && missingAnalysis.hasMissingMetadata && (
             <button
               type="button"
               onClick={onOpenMissingData}
@@ -5531,43 +5614,58 @@ function ComicRow({
             </span>
           ) : <div />}
           <div className="flex items-center justify-end gap-1.5 ml-auto">
-            <button
-              onClick={onCyclePublisher}
-              className={`w-24 text-[11px] py-1 rounded-lg transition active:scale-95 text-center font-bold truncate ${getPublisherBadgeStyle(comicPublisher)}`}
-              title="Editora Original (Toque para alternar)"
-            >
-              {comicPublisher}
-            </button>
-
-            <button
-              onClick={onCycleType}
-              className={`w-24 text-[11px] py-1 rounded-lg border transition active:scale-95 text-center font-bold truncate ${getTypeBadgeStyle(comicType)}`}
-              title="Tipo de Publicação (Toque para alternar)"
-            >
-              {comicType}
-            </button>
-
-            <button
-              onClick={onToggleComplete}
-              className="w-24 text-[11px] py-1 rounded-lg bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 hover:bg-emerald-500/30 transition font-bold flex items-center justify-center gap-1 shrink-0"
-              title="Coleção Encerrada. Toque para reabrir."
-            >
-              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-              <span>Concluída</span>
-            </button>
+            {isEditMode ? (
+              <>
+                <button
+                  onClick={onCyclePublisher}
+                  className={`w-24 text-[11px] py-1 rounded-lg transition active:scale-95 text-center font-bold truncate ${getPublisherBadgeStyle(comicPublisher)}`}
+                  title="Editora Original (Toque para alternar)"
+                >
+                  {comicPublisher}
+                </button>
+                <button
+                  onClick={onCycleType}
+                  className={`w-24 text-[11px] py-1 rounded-lg border transition active:scale-95 text-center font-bold truncate ${getTypeBadgeStyle(comicType)}`}
+                  title="Tipo de Publicação (Toque para alternar)"
+                >
+                  {comicType}
+                </button>
+                <button
+                  onClick={onToggleComplete}
+                  className="w-24 text-[11px] py-1 rounded-lg bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 hover:bg-emerald-500/30 transition font-bold flex items-center justify-center gap-1 shrink-0"
+                  title="Coleção Encerrada. Toque para reabrir."
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                  <span>Concluída</span>
+                </button>
+              </>
+            ) : (
+              <>
+                <span className={`px-2 text-[10px] py-0.5 rounded-md font-bold truncate ${getPublisherBadgeStyle(comicPublisher)}`}>
+                  {comicPublisher}
+                </span>
+                <span className={`px-2 text-[10px] py-0.5 rounded-md border font-semibold truncate ${getTypeBadgeStyle(comicType)}`}>
+                  {comicType}
+                </span>
+                <span className="px-2 text-[10px] py-0.5 rounded-md bg-emerald-500/15 text-[var(--status-success)] border border-emerald-500/30 font-semibold flex items-center gap-1 shrink-0">
+                  <CheckCircle2 className="w-3 h-3 shrink-0" />
+                  <span>Concluída</span>
+                </span>
+              </>
+            )}
           </div>
         </div>
 
         {/* Resumo da Coleção ou Grade Direta de Capas */}
-        {appMode === 'capas_total' ? (
+        {displayMode === 'capas_total' ? (
           <div className="space-y-2 pt-1">
-            <div className="flex items-center justify-between text-[11px] text-emerald-400/90 px-1 font-medium">
+            <div className="flex items-center justify-between text-[11px] text-[var(--status-success)] px-1 font-medium">
               <span>{summaryLabel} • Todas as Capas ({countIssues} edições)</span>
-              <span className="text-[10px] text-slate-400">
-                Toque na capa para ver detalhes
+              <span className="text-[10px] text-[var(--text-secondary)]">
+                {isEditMode ? 'Toque para alternar estágio • Olho para detalhes' : 'Toque na capa para ver detalhes'}
               </span>
             </div>
-            <div className="grid grid-cols-5 sm:grid-cols-8 md:grid-cols-10 gap-1.5 sm:gap-2">
+            <div className="grid grid-cols-5 sm:grid-cols-8 lg:grid-cols-10 gap-1.5 sm:gap-2">
               {Array.from({ length: countIssues }, (_, i) => startFrom + i).map((n) => renderCoverIssueCard(n))}
             </div>
           </div>
@@ -5636,15 +5734,10 @@ function ComicRow({
                       <button
                         key={n}
                         onClick={() => {
-                          if (appMode === 'edicao') {
+                          if (isEditMode) {
                             onCycleIssueState(n);
                           } else {
                             onViewIssueDetail(n);
-                          }
-                        }}
-                        onDoubleClick={() => {
-                          if (appMode === 'edicao') {
-                            onOpenIssueTitleModal(n);
                           }
                         }}
                         className={`relative h-9 rounded-full text-xs font-bold flex items-center justify-center transition-all active:scale-90 ${getIssueClasses(n)}`}
@@ -5832,15 +5925,10 @@ function ComicRow({
               <button
                 key={num}
                 onClick={() => {
-                  if (appMode === 'edicao') {
+                  if (isEditMode) {
                     onCycleIssueState(num);
                   } else {
                     onViewIssueDetail(num);
-                  }
-                }}
-                onDoubleClick={() => {
-                  if (appMode === 'edicao') {
-                    onOpenIssueTitleModal(num);
                   }
                 }}
                 className={`relative h-8 sm:h-9 rounded-full text-xs font-bold flex items-center justify-center transition-all active:scale-90 ${getIssueClasses(num)}`}
@@ -5898,31 +5986,39 @@ function ComicRow({
         )}
       </div>
 
-      <div className="flex-1 p-3 sm:p-3.5 space-y-2.5 min-w-0">
+      <div className={`flex-1 space-y-2.5 min-w-0 ${densityClass || 'p-3 sm:p-3.5'}`}>
         {/* LINHA 1: SOMENTE O TÍTULO */}
       <div className="flex items-center gap-1.5 min-w-0">
-        <div className="flex items-center gap-0.5 text-slate-500 shrink-0">
-          <span className="cursor-grab active:cursor-grabbing p-1 hover:text-white" title="Arraste para reordenar">
-            <GripVertical className="w-4 h-4" />
-          </span>
-          <button onClick={() => onMoveCard('up')} disabled={index === 0} className="disabled:opacity-20 hover:text-white p-0.5">
-            <ArrowUp className="w-3 h-3" />
-          </button>
-          <button onClick={() => onMoveCard('down')} disabled={index === totalItems - 1} className="disabled:opacity-20 hover:text-white p-0.5">
-            <ArrowDown className="w-3 h-3" />
-          </button>
-        </div>
+        {isEditMode && (
+          <div className="flex items-center gap-0.5 text-[var(--text-muted)] shrink-0">
+            <span className="cursor-grab active:cursor-grabbing p-1 hover:text-[var(--text-primary)]" title="Arraste para reordenar">
+              <GripVertical className="w-4 h-4" />
+            </span>
+            <button onClick={() => onMoveCard('up')} disabled={index === 0} className="disabled:opacity-20 hover:text-[var(--text-primary)] p-0.5" aria-label="Mover para cima">
+              <ArrowUp className="w-3 h-3" />
+            </button>
+            <button onClick={() => onMoveCard('down')} disabled={index === totalItems - 1} className="disabled:opacity-20 hover:text-[var(--text-primary)] p-0.5" aria-label="Mover para baixo">
+              <ArrowDown className="w-3 h-3" />
+            </button>
+          </div>
+        )}
 
-        <button
-          onClick={onStartEdit}
-          className="text-left font-bold text-sm text-white hover:text-amber-400 transition truncate flex items-center gap-1.5 min-w-0 flex-1"
-          title="Clique para editar detalhes desta HQ"
-        >
-          <span className="truncate">{comic.name}</span>
-          <Edit3 className="w-3 h-3 text-slate-500 shrink-0" />
-        </button>
+        {isEditMode ? (
+          <button
+            onClick={onStartEdit}
+            className="text-left font-bold text-sm text-[var(--text-primary)] hover:text-[var(--accent)] transition truncate flex items-center gap-1.5 min-w-0 flex-1"
+            title="Clique para editar detalhes desta HQ"
+          >
+            <span className="truncate">{comic.name}</span>
+            <Edit3 className="w-3 h-3 text-[var(--text-muted)] shrink-0" />
+          </button>
+        ) : (
+          <div className="text-left font-bold text-sm text-[var(--text-primary)] truncate min-w-0 flex-1" title={comic.name}>
+            {comic.name}
+          </div>
+        )}
 
-        {missingAnalysis.hasMissingMetadata && (
+        {isEditMode && missingAnalysis.hasMissingMetadata && (
           <button
             type="button"
             onClick={onOpenMissingData}
@@ -5949,55 +6045,66 @@ function ComicRow({
           </span>
         ) : <div />}
         <div className="flex items-center justify-end gap-1.5 ml-auto">
-          <button
-            onClick={onCyclePublisher}
-            className={`w-24 text-[11px] py-1 rounded-lg transition active:scale-95 text-center font-bold truncate ${getPublisherBadgeStyle(comicPublisher)}`}
-            title="Editora Original (Toque para alternar)"
-          >
-            {comicPublisher}
-          </button>
-
-          <button
-            onClick={onCycleType}
-            className={`w-24 text-[11px] py-1 rounded-lg border transition active:scale-95 text-center font-bold truncate ${getTypeBadgeStyle(comicType)}`}
-            title="Tipo de Publicação (Toque para alternar)"
-          >
-            {comicType}
-          </button>
-
-          <button
-            onClick={onToggleComplete}
-            className="w-24 text-[11px] py-1 rounded-lg bg-slate-900/80 hover:bg-slate-800 text-slate-300 border border-slate-700/80 hover:text-amber-300 transition font-bold flex items-center justify-center gap-1 shrink-0"
-            title="Encerrar minissérie/coleção no número atual"
-          >
-            <Flag className="w-3 h-3 text-amber-400 shrink-0" />
-            <span>Encerrar</span>
-          </button>
+          {isEditMode ? (
+            <>
+              <button
+                onClick={onCyclePublisher}
+                className={`w-24 text-[11px] py-1 rounded-lg transition active:scale-95 text-center font-bold truncate ${getPublisherBadgeStyle(comicPublisher)}`}
+                title="Editora Original (Toque para alternar)"
+              >
+                {comicPublisher}
+              </button>
+              <button
+                onClick={onCycleType}
+                className={`w-24 text-[11px] py-1 rounded-lg border transition active:scale-95 text-center font-bold truncate ${getTypeBadgeStyle(comicType)}`}
+                title="Tipo de Publicação (Toque para alternar)"
+              >
+                {comicType}
+              </button>
+              <button
+                onClick={onToggleComplete}
+                className="w-24 text-[11px] py-1 rounded-lg bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] border border-[var(--border-subtle)] transition font-bold flex items-center justify-center gap-1 shrink-0"
+                title="Encerrar minissérie/coleção no número atual"
+              >
+                <Flag className="w-3 h-3 text-[var(--accent)] shrink-0" />
+                <span>Encerrar</span>
+              </button>
+            </>
+          ) : (
+            <>
+              <span className={`px-2 text-[10px] py-0.5 rounded-md font-bold truncate ${getPublisherBadgeStyle(comicPublisher)}`}>
+                {comicPublisher}
+              </span>
+              <span className={`px-2 text-[10px] py-0.5 rounded-md border font-semibold truncate ${getTypeBadgeStyle(comicType)}`}>
+                {comicType}
+              </span>
+            </>
+          )}
         </div>
       </div>
 
       {/* ÁREA DE INTERVALOS DE 10 EM 10 OU GRADE TOTAL DE CAPAS */}
-      {appMode === 'capas_total' ? (
+      {displayMode === 'capas_total' ? (
         <div className="space-y-2 pt-1">
           {hasHiddenPriorChunks && (
             <div className="flex items-center justify-between px-1 text-[11px]">
               <button
                 type="button"
                 onClick={onToggleHiddenChunks}
-                className="text-[10px] text-amber-400/90 hover:text-amber-300 flex items-center gap-1 font-medium underline cursor-pointer"
+                className="text-[10px] text-[var(--accent)] hover:underline flex items-center gap-1 font-medium cursor-pointer"
               >
                 {comic.showHiddenChunks ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
                 {comic.showHiddenChunks ? 'Ocultar edições anteriores' : `Ver edições anteriores (01..${format2(initialChunkStart - 1)})`}
               </button>
             </div>
           )}
-          <div className="flex items-center justify-between text-[11px] text-slate-400 px-1 font-medium">
+          <div className="flex items-center justify-between text-[11px] text-[var(--text-secondary)] px-1 font-medium">
             <span>Todas as Capas ({allOngoingIssues.length} edições)</span>
-            <span className="text-[10px] text-slate-400">
-              Toque na capa para ver detalhes
+            <span className="text-[10px] text-[var(--text-secondary)]">
+              {isEditMode ? 'Toque para alternar estágio • Olho para detalhes' : 'Toque na capa para ver detalhes'}
             </span>
           </div>
-          <div className="grid grid-cols-5 sm:grid-cols-8 md:grid-cols-10 gap-1.5 sm:gap-2">
+          <div className="grid grid-cols-5 sm:grid-cols-8 lg:grid-cols-10 gap-1.5 sm:gap-2">
             {allOngoingIssues.map((num) => renderCoverIssueCard(num))}
           </div>
         </div>

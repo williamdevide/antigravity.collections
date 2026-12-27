@@ -1,55 +1,93 @@
-import react from '@vitejs/plugin-react'
-import { defineConfig } from 'vite'
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import react from '@vitejs/plugin-react';
+import { defineConfig } from 'vite';
+
+function readJsonBody(req) {
+  return new Promise((resolve) => {
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      if (chunks.length === 0) return resolve(undefined);
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+      } catch {
+        resolve(undefined);
+      }
+    });
+    req.on('error', () => resolve(undefined));
+  });
+}
 
 function apiDevPlugin() {
+  const apiRoot = path.resolve(process.cwd(), '../api');
   return {
     name: 'api-dev-server',
     configureServer(server) {
       server.middlewares.use(async (req, res, next) => {
-        if (req.url && (req.url.startsWith('/api/scrape-cover') || req.url.startsWith('/api/enrich-comic'))) {
-          try {
-            const modulePath = req.url.startsWith('/api/enrich-comic')
-              ? '../api/enrich-comic.js'
-              : '../api/scrape-cover.js';
-            const handlerModule = await import(modulePath);
-            const urlObj = new URL(req.url, 'http://localhost');
-            const query = Object.fromEntries(urlObj.searchParams.entries());
-            const mockReq = { method: req.method, query };
-            const mockRes = {
-              statusCode: 200,
-              status(code) {
-                this.statusCode = code;
-                res.statusCode = code;
-                return this;
-              },
-              setHeader(name, value) {
-                res.setHeader(name, value);
-                return this;
-              },
-              json(data) {
-                res.setHeader('Content-Type', 'application/json');
-                res.statusCode = this.statusCode || 200;
-                res.end(JSON.stringify(data));
-                return this;
-              },
-              end(data) {
-                res.end(data);
-                return this;
-              }
-            };
-            return handlerModule.default(mockReq, mockRes);
-          } catch (err) {
-            console.error('Erro no Vite API dev plugin:', err);
-            return next();
-          }
+        const url = req.url || '';
+        const routeMap = [
+          { prefix: '/api/scrape-cover', file: 'scrape-cover.js' },
+          { prefix: '/api/enrich-comic', file: 'enrich-comic.js' },
+          { prefix: '/api/image-proxy', file: 'image-proxy.js' }
+        ];
+        const match = routeMap.find(r => url.startsWith(r.prefix));
+        if (!match) return next();
+
+        try {
+          // Usa pathToFileURL absoluto para não quebrar quando o Vite compila o config em node_modules/.vite-temp/
+          const absFile = pathToFileURL(path.join(apiRoot, match.file)).href;
+          const handlerModule = await import(/* @vite-ignore */ absFile);
+          const urlObj = new URL(url, 'http://localhost');
+          const query = Object.fromEntries(urlObj.searchParams.entries());
+          const body = req.method === 'POST' ? await readJsonBody(req) : undefined;
+
+          const mockReq = {
+            method: req.method,
+            headers: req.headers,
+            socket: req.socket,
+            query,
+            body
+          };
+
+          const mockRes = {
+            statusCode: 200,
+            status(code) {
+              this.statusCode = code;
+              res.statusCode = code;
+              return this;
+            },
+            setHeader(name, value) {
+              res.setHeader(name, value);
+              return this;
+            },
+            json(data) {
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.statusCode = this.statusCode || 200;
+              res.end(JSON.stringify(data));
+              return this;
+            },
+            end(data) {
+              res.statusCode = this.statusCode || res.statusCode || 200;
+              res.end(data);
+              return this;
+            }
+          };
+
+          return handlerModule.default(mockReq, mockRes);
+        } catch (err) {
+          console.error('[Vite API Dev Plugin] Erro:', err?.message || err);
+          return next();
         }
-        next();
       });
     }
   };
 }
 
-// https://vite.dev/config/
 export default defineConfig({
-  plugins: [react(), apiDevPlugin()]
-})
+  plugins: [react(), apiDevPlugin()],
+  test: {
+    environment: 'node',
+    globals: true
+  }
+});

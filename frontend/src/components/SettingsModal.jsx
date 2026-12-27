@@ -1,220 +1,226 @@
-import React, { useState } from 'react';
-import { 
-  X, 
-  Settings, 
-  Palette, 
-  Check, 
-  RotateCcw, 
-  Save, 
-  Eye, 
-  Pencil, 
-  ScanEye, 
-  LayoutGrid,
-  Sliders, 
-  Sparkles,
-  Smartphone
+import React, { useEffect, useState } from 'react';
+import {
+  X,
+  Settings,
+  Check,
+  RotateCcw,
+  Save,
+  Sliders,
+  Smartphone,
+  Sun,
+  Moon,
+  BookOpen,
+  Contrast
 } from 'lucide-react';
 
-export const COLOR_PRESETS = [
+/**
+ * 4 Temas Oficiais — Milkfed Devs && Reqs Lords (wdk-milkfed)
+ * Regra de contraste obrigatória:
+ *   - Escuros (dark, graphite): letras e objetos claros
+ *   - Claros (light, sepia): letras e objetos fortes (WCAG AAA)
+ */
+export const MILKFED_THEMES = [
   {
-    id: 'dark-slate',
-    name: 'Dark Slate (Padrão)',
-    description: 'Estética clássica de alto contraste e legibilidade',
+    id: 'dark',
+    name: 'Dark (Padrão)',
+    description: 'Fundo profundo com texto claro e acento laranja Milkfed.',
+    icon: Moon,
+    swatches: ['#0F1117', '#161922', '#FF6B00', '#F0F4F8'],
     colors: {
-      viewModeBg: '#070B14',
-      editModeBg: '#0c1e38',
-      coversModeBg: '#0b1220',
-      fullCoversModeBg: '#0b1424'
+      viewModeBg: '#0F1117',
+      editModeBg: '#161922',
+      coversModeBg: '#0F1117',
+      fullCoversModeBg: '#12151E'
     }
   },
   {
-    id: 'dark-navy',
-    name: 'Dark Navy (Oceano)',
-    description: 'Tons náuticos profundos com toques de azul petróleo',
+    id: 'graphite',
+    name: 'Grafite Titânio',
+    description: 'Dark suave com contraste confortável para longas sessões.',
+    icon: Contrast,
+    swatches: ['#1E232B', '#262C36', '#FF6B00', '#FFE600'],
     colors: {
-      viewModeBg: '#0a192f',
-      editModeBg: '#112240',
-      coversModeBg: '#020c1b',
-      fullCoversModeBg: '#051833'
+      viewModeBg: '#1E232B',
+      editModeBg: '#262C36',
+      coversModeBg: '#1E232B',
+      fullCoversModeBg: '#222832'
     }
   },
   {
-    id: 'deep-purple',
-    name: 'Deep Purple (Galáxia)',
-    description: 'Violeta e lilás moderno com ambientação cósmica',
+    id: 'light',
+    name: 'Light (Claro)',
+    description: 'Interface clara com letras e bordas fortes de alto contraste.',
+    icon: Sun,
+    swatches: ['#F4F6F9', '#FFFFFF', '#111827', '#C2410C'],
     colors: {
-      viewModeBg: '#130924',
-      editModeBg: '#27104d',
-      coversModeBg: '#1e0836',
-      fullCoversModeBg: '#180a2e'
+      viewModeBg: '#F4F6F9',
+      editModeBg: '#E9ECEF',
+      coversModeBg: '#F4F6F9',
+      fullCoversModeBg: '#EDF0F4'
     }
   },
   {
-    id: 'cyberpunk',
-    name: 'Cyberpunk (Neon)',
-    description: 'Fundo ultra-escuro para realçar luzes neon de status',
+    id: 'sepia',
+    name: 'Bege Conforto',
+    description: 'Tom papel quente para leitura descansada com texto escuro forte.',
+    icon: BookOpen,
+    swatches: ['#F5EFEB', '#FAF6F1', '#2C2420', '#C2410C'],
     colors: {
-      viewModeBg: '#090d16',
-      editModeBg: '#16122c',
-      coversModeBg: '#0c192c',
-      fullCoversModeBg: '#100e26'
-    }
-  },
-  {
-    id: 'charcoal',
-    name: 'Charcoal (Minimalista)',
-    description: 'Preto puro e grafite neutro tipo OLED dark mode',
-    colors: {
-      viewModeBg: '#121212',
-      editModeBg: '#1e1e1e',
-      coversModeBg: '#181818',
-      fullCoversModeBg: '#151515'
+      viewModeBg: '#F5EFEB',
+      editModeBg: '#EDE4DC',
+      coversModeBg: '#F5EFEB',
+      fullCoversModeBg: '#F0E8E1'
     }
   }
 ];
 
+export const COLOR_PRESETS = MILKFED_THEMES;
+
 export const DEFAULT_USER_SETTINGS = {
-  viewModeBg: '#070B14',
-  editModeBg: '#0c1e38',
-  coversModeBg: '#0b1220',
-  fullCoversModeBg: '#0b1424',
+  theme: 'dark',
+  viewModeBg: '#0F1117',
+  editModeBg: '#161922',
+  coversModeBg: '#0F1117',
+  fullCoversModeBg: '#12151E',
   density: 'normal',
   hapticFeedback: true
 };
 
-export default function SettingsModal({ 
-  isOpen, 
-  onClose, 
-  currentSettings, 
-  onSaveSettings 
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+
+export function isValidHexColor(val) {
+  return HEX_COLOR_RE.test(String(val || '').trim());
+}
+
+export default function SettingsModal({
+  isOpen,
+  onClose,
+  currentSettings,
+  onSaveSettings
 }) {
   const [settings, setSettings] = useState(() => ({
     ...DEFAULT_USER_SETTINGS,
     ...(currentSettings || {})
   }));
-
-  const [selectedPreset, setSelectedPreset] = useState(() => {
-    const match = COLOR_PRESETS.find(p => 
-      p.colors.viewModeBg.toLowerCase() === currentSettings?.viewModeBg?.toLowerCase() &&
-      p.colors.editModeBg.toLowerCase() === currentSettings?.editModeBg?.toLowerCase()
-    );
-    return match ? match.id : null;
-  });
-
   const [savedSuccess, setSavedSuccess] = useState(false);
+
+  useEffect(() => {
+    if (isOpen) {
+      setSettings({
+        ...DEFAULT_USER_SETTINGS,
+        ...(currentSettings || {})
+      });
+    }
+  }, [isOpen, currentSettings]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e) => { if (e.key === 'Escape') onClose?.(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
-  const handleApplyPreset = (preset) => {
-    setSelectedPreset(preset.id);
+  const handleSelectTheme = (themeObj) => {
     setSettings(prev => ({
       ...prev,
-      ...preset.colors
-    }));
-  };
-
-  const handleCustomColorChange = (key, value) => {
-    setSelectedPreset(null);
-    setSettings(prev => ({
-      ...prev,
-      [key]: value
+      theme: themeObj.id,
+      ...themeObj.colors
     }));
   };
 
   const handleResetDefaults = () => {
-    setSelectedPreset('dark-slate');
     setSettings(DEFAULT_USER_SETTINGS);
   };
 
   const handleSave = () => {
-    onSaveSettings(settings);
+    const safeSettings = {
+      ...settings,
+      theme: MILKFED_THEMES.some(t => t.id === settings.theme) ? settings.theme : 'dark',
+      viewModeBg: isValidHexColor(settings.viewModeBg) ? settings.viewModeBg : DEFAULT_USER_SETTINGS.viewModeBg,
+      editModeBg: isValidHexColor(settings.editModeBg) ? settings.editModeBg : DEFAULT_USER_SETTINGS.editModeBg,
+      coversModeBg: isValidHexColor(settings.coversModeBg) ? settings.coversModeBg : DEFAULT_USER_SETTINGS.coversModeBg,
+      fullCoversModeBg: isValidHexColor(settings.fullCoversModeBg) ? settings.fullCoversModeBg : DEFAULT_USER_SETTINGS.fullCoversModeBg
+    };
+    onSaveSettings(safeSettings);
     setSavedSuccess(true);
     setTimeout(() => {
       setSavedSuccess(false);
       onClose();
-    }, 600);
+    }, 450);
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fadeIn font-sans">
-      <div className="bg-[#0D1527] border border-slate-800 w-full max-w-lg rounded-3xl p-5 sm:p-6 shadow-2xl space-y-5 max-h-[90vh] overflow-y-auto">
-        {/* Header do Modal */}
-        <div className="flex items-center justify-between border-b border-slate-800/80 pb-3">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm">
+      <div className="surface-card border border-[var(--border-subtle)] w-full max-w-lg rounded-2xl p-5 sm:p-6 shadow-2xl space-y-5 max-h-[90vh] overflow-y-auto">
+        <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-3">
           <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-purple-500/20 border border-purple-500/40 flex items-center justify-center text-purple-400">
+            <div className="w-9 h-9 rounded-xl bg-[var(--accent)]/15 border border-[var(--accent)]/40 flex items-center justify-center text-[var(--accent)]">
               <Settings className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="text-sm sm:text-base font-bold text-white">Configurações Visuais</h3>
-              <p className="text-[11px] text-slate-400">Personalize as cores de fundo e temas da interface</p>
+              <h3 className="text-sm sm:text-base font-bold text-[var(--text-primary)]">Configurações</h3>
+              <p className="text-[11px] text-[var(--text-secondary)]">Temas de alto contraste, densidade e resposta tátil</p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition"
+            aria-label="Fechar configurações"
+            className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        {/* 1. Presets Elegantes (1-Clique) */}
+        {/* 1. 4 Temas Oficiais Milkfed */}
         <div className="space-y-3">
           <div className="flex items-center justify-between">
-            <label className="text-xs font-bold text-slate-300 flex items-center gap-1.5">
-              <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-              <span>Presets de Paletas Prontas</span>
+            <label className="text-xs font-bold text-[var(--text-primary)]">
+              Temas Visuais (Contraste Verificado)
             </label>
-            <span className="text-[10px] text-slate-500">Toque para selecionar</span>
+            <span className="text-[10px] font-mono text-[var(--text-muted)]">4 opções</span>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            {COLOR_PRESETS.map((preset) => {
-              const isSelected = selectedPreset === preset.id;
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            {MILKFED_THEMES.map((themeObj) => {
+              const isSelected = (settings.theme || 'dark') === themeObj.id;
+              const Icon = themeObj.icon;
               return (
                 <button
-                  key={preset.id}
+                  key={themeObj.id}
                   type="button"
-                  onClick={() => handleApplyPreset(preset)}
-                  className={`p-3 rounded-2xl border text-left transition active:scale-98 cursor-pointer relative overflow-hidden ${
-                    isSelected 
-                      ? 'border-amber-400 bg-amber-500/10 shadow-md shadow-amber-500/10' 
-                      : 'border-slate-800 bg-slate-950/70 hover:border-slate-700'
+                  onClick={() => handleSelectTheme(themeObj)}
+                  className={`p-3.5 rounded-xl border text-left transition ${
+                    isSelected
+                      ? 'border-[var(--accent)] bg-[var(--accent)]/10'
+                      : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)]'
                   }`}
                 >
                   <div className="flex items-center justify-between mb-1.5">
-                    <span className="text-xs font-bold text-white">{preset.name}</span>
+                    <span className="text-xs font-bold text-[var(--text-primary)] flex items-center gap-1.5">
+                      <Icon className="w-3.5 h-3.5 text-[var(--accent)]" />
+                      <span>{themeObj.name}</span>
+                    </span>
                     {isSelected && (
-                      <span className="w-4 h-4 rounded-full bg-amber-400 text-slate-950 flex items-center justify-center">
+                      <span className="w-4 h-4 rounded-full bg-[var(--accent)] text-white flex items-center justify-center">
                         <Check className="w-2.5 h-2.5 stroke-[3]" />
                       </span>
                     )}
                   </div>
-                  <p className="text-[10px] text-slate-400 line-clamp-1 mb-2.5">
-                    {preset.description}
+                  <p className="text-[11px] text-[var(--text-secondary)] leading-snug mb-2.5">
+                    {themeObj.description}
                   </p>
-                  {/* Amostras das 3 cores */}
                   <div className="flex items-center gap-1.5">
-                    <div 
-                      className="w-5 h-5 rounded-md border border-slate-700 shadow-sm" 
-                      style={{ backgroundColor: preset.colors.viewModeBg }}
-                      title="Consulta"
-                    />
-                    <div 
-                      className="w-5 h-5 rounded-md border border-slate-700 shadow-sm" 
-                      style={{ backgroundColor: preset.colors.editModeBg }}
-                      title="Edição"
-                    />
-                    <div 
-                      className="w-5 h-5 rounded-md border border-slate-700 shadow-sm" 
-                      style={{ backgroundColor: preset.colors.coversModeBg }}
-                      title="Consulta Capa"
-                    />
-                    <div 
-                      className="w-5 h-5 rounded-md border border-slate-700 shadow-sm" 
-                      style={{ backgroundColor: preset.colors.fullCoversModeBg || preset.colors.coversModeBg }}
-                      title="Consulta Total com Capas"
-                    />
+                    {themeObj.swatches.map((hex) => (
+                      <span
+                        key={hex}
+                        className="w-5 h-5 rounded-md border border-black/20"
+                        style={{ backgroundColor: hex }}
+                        title={hex}
+                      />
+                    ))}
                   </div>
                 </button>
               );
@@ -222,129 +228,11 @@ export default function SettingsModal({
           </div>
         </div>
 
-        {/* 2. Seletores Livres de Cor por Modo */}
-        <div className="space-y-3 bg-slate-950/60 p-4 rounded-2xl border border-slate-800/80">
-          <label className="text-xs font-bold text-slate-300 flex items-center gap-1.5">
-            <Palette className="w-3.5 h-3.5 text-cyan-400" />
-            <span>Personalização Livre de Cores de Fundo</span>
-          </label>
-
-          <div className="space-y-2.5 text-xs">
-            {/* Cor Modo Consulta */}
-            <div className="flex items-center justify-between gap-3 p-2 rounded-xl bg-slate-900/60 border border-slate-800">
-              <div className="flex items-center gap-2 min-w-0">
-                <div className="w-6 h-6 rounded-lg bg-amber-500/20 text-amber-400 flex items-center justify-center shrink-0">
-                  <Eye className="w-3.5 h-3.5" />
-                </div>
-                <div>
-                  <span className="font-bold text-white block">Modo Consulta</span>
-                  <span className="text-[10px] text-slate-400 block">Fundo principal de leitura</span>
-                </div>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <input
-                  type="color"
-                  value={settings.viewModeBg}
-                  onChange={(e) => handleCustomColorChange('viewModeBg', e.target.value)}
-                  className="w-8 h-8 rounded-lg cursor-pointer bg-transparent border-0 p-0"
-                />
-                <input
-                  type="text"
-                  value={settings.viewModeBg}
-                  onChange={(e) => handleCustomColorChange('viewModeBg', e.target.value)}
-                  className="w-20 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-center font-mono text-[11px] text-white"
-                />
-              </div>
-            </div>
-
-            {/* Cor Modo Edição */}
-            <div className="flex items-center justify-between gap-3 p-2 rounded-xl bg-slate-900/60 border border-slate-800">
-              <div className="flex items-center gap-2 min-w-0">
-                <div className="w-6 h-6 rounded-lg bg-cyan-500/20 text-cyan-400 flex items-center justify-center shrink-0">
-                  <Pencil className="w-3.5 h-3.5" />
-                </div>
-                <div>
-                  <span className="font-bold text-white block">Modo Edição</span>
-                  <span className="text-[10px] text-slate-400 block">Fundo durante inclusões e ajustes</span>
-                </div>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <input
-                  type="color"
-                  value={settings.editModeBg}
-                  onChange={(e) => handleCustomColorChange('editModeBg', e.target.value)}
-                  className="w-8 h-8 rounded-lg cursor-pointer bg-transparent border-0 p-0"
-                />
-                <input
-                  type="text"
-                  value={settings.editModeBg}
-                  onChange={(e) => handleCustomColorChange('editModeBg', e.target.value)}
-                  className="w-20 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-center font-mono text-[11px] text-white"
-                />
-              </div>
-            </div>
-
-            {/* Cor Modo Consulta Capas */}
-            <div className="flex items-center justify-between gap-3 p-2 rounded-xl bg-slate-900/60 border border-slate-800">
-              <div className="flex items-center gap-2 min-w-0">
-                <div className="w-6 h-6 rounded-lg bg-purple-500/20 text-purple-400 flex items-center justify-center shrink-0">
-                  <ScanEye className="w-3.5 h-3.5" />
-                </div>
-                <div>
-                  <span className="font-bold text-white block">Modo Consulta Capa</span>
-                  <span className="text-[10px] text-slate-400 block">Fundo da galeria de cards compactos</span>
-                </div>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <input
-                  type="color"
-                  value={settings.coversModeBg}
-                  onChange={(e) => handleCustomColorChange('coversModeBg', e.target.value)}
-                  className="w-8 h-8 rounded-lg cursor-pointer bg-transparent border-0 p-0"
-                />
-                <input
-                  type="text"
-                  value={settings.coversModeBg}
-                  onChange={(e) => handleCustomColorChange('coversModeBg', e.target.value)}
-                  className="w-20 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-center font-mono text-[11px] text-white"
-                />
-              </div>
-            </div>
-
-            {/* Cor Modo Consulta Total com Capas */}
-            <div className="flex items-center justify-between gap-3 p-2 rounded-xl bg-slate-900/60 border border-slate-800">
-              <div className="flex items-center gap-2 min-w-0">
-                <div className="w-6 h-6 rounded-lg bg-indigo-500/20 text-indigo-400 flex items-center justify-center shrink-0">
-                  <LayoutGrid className="w-3.5 h-3.5" />
-                </div>
-                <div>
-                  <span className="font-bold text-white block">Consulta Total com Capas</span>
-                  <span className="text-[10px] text-slate-400 block">Fundo da grade completa de capas</span>
-                </div>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <input
-                  type="color"
-                  value={settings.fullCoversModeBg || '#0b1424'}
-                  onChange={(e) => handleCustomColorChange('fullCoversModeBg', e.target.value)}
-                  className="w-8 h-8 rounded-lg cursor-pointer bg-transparent border-0 p-0"
-                />
-                <input
-                  type="text"
-                  value={settings.fullCoversModeBg || '#0b1424'}
-                  onChange={(e) => handleCustomColorChange('fullCoversModeBg', e.target.value)}
-                  className="w-20 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-center font-mono text-[11px] text-white"
-                />
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* 3. Densidade e Opções Adicionais */}
-        <div className="space-y-3 bg-slate-950/60 p-4 rounded-2xl border border-slate-800/80">
-          <label className="text-xs font-bold text-slate-300 flex items-center gap-1.5">
-            <Sliders className="w-3.5 h-3.5 text-emerald-400" />
-            <span>Densidade e Resposta Visual</span>
+        {/* 2. Densidade e Feedback Tátil (agora realmente aplicados no app!) */}
+        <div className="space-y-3 bg-[var(--bg-elevated)] p-4 rounded-xl border border-[var(--border-subtle)]">
+          <label className="text-xs font-bold text-[var(--text-primary)] flex items-center gap-1.5">
+            <Sliders className="w-3.5 h-3.5 text-[var(--accent)]" />
+            <span>Densidade e Resposta</span>
           </label>
 
           <div className="grid grid-cols-3 gap-2">
@@ -357,10 +245,10 @@ export default function SettingsModal({
                 key={item.id}
                 type="button"
                 onClick={() => setSettings(prev => ({ ...prev, density: item.id }))}
-                className={`py-2 rounded-xl text-xs font-bold border transition ${
-                  settings.density === item.id 
-                    ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300' 
-                    : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
+                className={`min-h-[40px] rounded-lg text-xs font-bold border transition ${
+                  settings.density === item.id
+                    ? 'bg-[var(--accent)] border-[var(--accent)] text-white'
+                    : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
                 {item.label}
@@ -368,29 +256,26 @@ export default function SettingsModal({
             ))}
           </div>
 
-          <div className="flex items-center justify-between pt-1">
-            <span className="text-xs text-slate-300 flex items-center gap-1.5">
-              <Smartphone className="w-3.5 h-3.5 text-slate-500" />
-              <span>Feedback Tátil (Vibração ao tocar)</span>
+          <label className="flex items-center justify-between pt-1 cursor-pointer gap-3">
+            <span className="text-xs text-[var(--text-primary)] flex items-center gap-1.5">
+              <Smartphone className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+              <span>Feedback tátil (vibração em toques)</span>
             </span>
-            <label className="relative inline-flex items-center cursor-pointer">
-              <input
-                type="checkbox"
-                checked={settings.hapticFeedback}
-                onChange={(e) => setSettings(prev => ({ ...prev, hapticFeedback: e.target.checked }))}
-                className="sr-only peer"
-              />
-              <div className="w-9 h-5 bg-slate-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-500" />
-            </label>
-          </div>
+            <input
+              type="checkbox"
+              checked={Boolean(settings.hapticFeedback)}
+              onChange={(e) => setSettings(prev => ({ ...prev, hapticFeedback: e.target.checked }))}
+              className="w-4 h-4 rounded accent-[var(--accent)] cursor-pointer"
+            />
+          </label>
         </div>
 
-        {/* Rodapé com Ações */}
-        <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-800/80">
+        {/* Rodapé */}
+        <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--border-subtle)]">
           <button
             type="button"
             onClick={handleResetDefaults}
-            className="py-2.5 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-white text-xs font-semibold transition flex items-center gap-1.5"
+            className="min-h-[42px] px-3 rounded-xl bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] text-xs font-semibold transition flex items-center gap-1.5"
           >
             <RotateCcw className="w-3.5 h-3.5" />
             <span>Padrão</span>
@@ -400,17 +285,17 @@ export default function SettingsModal({
             <button
               type="button"
               onClick={onClose}
-              className="py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold transition"
+              className="min-h-[42px] px-4 rounded-xl bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] text-xs font-semibold transition"
             >
               Cancelar
             </button>
             <button
               type="button"
               onClick={handleSave}
-              className="py-2.5 px-5 rounded-xl bg-gradient-to-r from-amber-500 to-amber-400 hover:from-amber-400 hover:to-amber-300 text-slate-950 text-xs font-bold transition flex items-center gap-1.5 shadow-md shadow-amber-500/20 active:scale-95"
+              className="min-h-[42px] px-5 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-bold transition flex items-center gap-1.5"
             >
               {savedSuccess ? <Check className="w-4 h-4" /> : <Save className="w-4 h-4" />}
-              <span>{savedSuccess ? 'Salvo!' : 'Salvar Configurações'}</span>
+              <span>{savedSuccess ? 'Salvo' : 'Salvar'}</span>
             </button>
           </div>
         </div>
@@ -418,4 +303,3 @@ export default function SettingsModal({
     </div>
   );
 }
-

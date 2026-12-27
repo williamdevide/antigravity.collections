@@ -344,6 +344,11 @@ export default function VoiceInputModal({
           </div>
         )}
 
+        {/* Aviso LGPD */}
+        <p className="text-[10px] text-slate-400 text-center">
+          Privacidade LGPD: o reconhecimento de voz utiliza a API nativa do seu navegador sob demanda; o áudio não é armazenado pelo aplicativo.
+        </p>
+
         {/* Rodapé com Ações */}
         <div className="flex items-center gap-2 pt-1 border-t border-slate-800/80">
           <button

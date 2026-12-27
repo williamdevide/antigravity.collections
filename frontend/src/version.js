@@ -1,6 +1,16 @@
 /**
  * Versão e Nome do Sistema
  * Gerenciado automaticamente pelo Agente Orquestrador sob o padrão SemVer (MAJOR.MINOR.PATCH)
+ * v2.0.0: Fundação Comercial HQs Collections (branch feature/v2-commercial-foundation):
+ *          Modo Editar desassociado dos 3 modos de visualização (Lista, Capas, Grade) iniciando sempre
+ *          desligado por segurança; novo motor Panini Brasil via Magento 2 GraphQL + /api/image-proxy
+ *          anti-SSRF + /catalog_editions compartilhado + conectores plugáveis (.env) para Brave, Serper,
+ *          Metron e Mercado Livre Catalog; correção integral de ISBN-10/13, ISSN-977 com add-on de 2/5
+ *          dígitos, Rules of Hooks em BarcodeScannerModal/ProfileModal e sanitização estrita no Firestore
+ *          100% retrocompatível com coleções reais; 4 temas oficiais Milkfed com contraste WCAG,
+ *          layout responsivo desktop (max-w-6xl), taxonomia brasileira/mangás, conformidade LGPD
+ *          (Termos, Privacidade, Exportação JSON/CSV e Exclusão de Conta), AboutView, Vitest (20 testes)
+ *          e 0 vulnerabilidades npm audit.
  * v1.17.0: Correção definitiva e deploy das regras de segurança Firestore (firestore.rules) liberando
  *          os campos 'synopsis', 'description', 'isbn' e 'manualCovers' que estavam sendo bloqueados
  *          pela whitelist hasOnly (eliminando reversão de capas coladas/fixadas e falha ao salvar sinopse);
@@ -124,4 +134,4 @@
  *         fallback progressivo para edições mais antigas ao rejeitar uma capa.
  */
 export const APP_NAME = 'HQ Collections';
-export const APP_VERSION = '1.17.0';
+export const APP_VERSION = '2.0.0';

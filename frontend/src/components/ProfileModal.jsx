@@ -1,48 +1,82 @@
-import React, { useState } from 'react';
-import { 
-  X, 
-  User, 
-  Mail, 
-  KeyRound, 
-  Trash2, 
-  CheckCircle, 
-  AlertCircle, 
-  Loader2, 
-  Copy, 
-  Check, 
-  ShieldAlert, 
+import React, { useEffect, useState } from 'react';
+import {
+  X,
+  User,
+  Mail,
+  KeyRound,
+  Trash2,
+  CheckCircle,
+  AlertCircle,
+  Loader2,
+  ShieldAlert,
   ShieldCheck,
-  Sparkles
+  Download,
+  FileJson,
+  FileSpreadsheet,
+  Scale,
+  UserX
 } from 'lucide-react';
-import { updateUserProfile, changeUserPassword, setAuthPersistence, isKeepLoggedIn } from '../firebase';
+import {
+  updateUserProfile,
+  changeUserPassword,
+  setAuthPersistence,
+  isKeepLoggedIn,
+  exportUserCollection,
+  deleteUserAccountCompletely
+} from '../firebase';
 
-export default function ProfileModal({ 
-  isOpen, 
-  onClose, 
-  currentUser, 
+function triggerDownload(payload) {
+  const blob = new Blob([payload.content], { type: payload.mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = payload.filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+export default function ProfileModal({
+  isOpen,
+  onClose,
+  currentUser,
+  comics = [],
   onOpenClearConfirm,
-  onProfileUpdated 
+  onOpenLegal,
+  onProfileUpdated,
+  onAccountDeleted
 }) {
-  if (!isOpen) return null;
-
-  const isGoogleUser = currentUser?.providerData?.some(p => p.providerId === 'google.com');
-
-  // Estado do Nome
+  // Todos os hooks antes de qualquer retorno condicional (Rules of Hooks)
   const [displayName, setDisplayName] = useState(currentUser?.displayName || '');
   const [savingName, setSavingName] = useState(false);
   const [nameMsg, setNameMsg] = useState({ text: '', type: '' });
 
-  // Estado da Senha
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [savingPass, setSavingPass] = useState(false);
   const [passMsg, setPassMsg] = useState({ text: '', type: '' });
 
-  // Copiar UID
-  const [copiedUid, setCopiedUid] = useState(false);
-
-  // Manter usuário conectado
   const [keepLoggedIn, setKeepLoggedIn] = useState(() => isKeepLoggedIn());
+  const [deleteConfirmText, setDeleteConfirmText] = useState('');
+  const [deletingAccount, setDeletingAccount] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
+  const [showDeleteBox, setShowDeleteBox] = useState(false);
+
+  useEffect(() => {
+    setDisplayName(currentUser?.displayName || '');
+  }, [currentUser?.displayName, isOpen]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e) => { if (e.key === 'Escape') onClose?.(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, onClose]);
+
+  if (!isOpen) return null;
+
+  const isGoogleUser = currentUser?.providerData?.some(p => p.providerId === 'google.com');
 
   const handleToggleKeepLoggedIn = async (e) => {
     const checked = e.target.checked;
@@ -50,14 +84,6 @@ export default function ProfileModal({
     await setAuthPersistence(checked);
   };
 
-  const handleCopyUid = () => {
-    if (!currentUser?.uid) return;
-    navigator.clipboard.writeText(currentUser.uid);
-    setCopiedUid(true);
-    setTimeout(() => setCopiedUid(false), 2000);
-  };
-
-  // Atualizar Nome
   const handleUpdateName = async (e) => {
     e.preventDefault();
     setNameMsg({ text: '', type: '' });
@@ -65,25 +91,21 @@ export default function ProfileModal({
       setNameMsg({ text: 'Informe um nome válido.', type: 'error' });
       return;
     }
-
     setSavingName(true);
     try {
       await updateUserProfile(displayName.trim());
       setNameMsg({ text: 'Nome atualizado com sucesso!', type: 'success' });
       onProfileUpdated?.();
-    } catch (err) {
-      console.warn('Erro ao atualizar nome:', err);
+    } catch {
       setNameMsg({ text: 'Erro ao atualizar nome. Tente novamente.', type: 'error' });
     } finally {
       setSavingName(false);
     }
   };
 
-  // Alterar Senha
   const handleChangePassword = async (e) => {
     e.preventDefault();
     setPassMsg({ text: '', type: '' });
-
     if (!newPassword || newPassword.length < 6) {
       setPassMsg({ text: 'A senha deve possuir no mínimo 6 caracteres.', type: 'error' });
       return;
@@ -92,7 +114,6 @@ export default function ProfileModal({
       setPassMsg({ text: 'As senhas não coincidem.', type: 'error' });
       return;
     }
-
     setSavingPass(true);
     try {
       await changeUserPassword(newPassword);
@@ -100,9 +121,8 @@ export default function ProfileModal({
       setNewPassword('');
       setConfirmPassword('');
     } catch (err) {
-      console.warn('Erro ao alterar senha:', err);
-      if (err.code === 'auth/requires-recent-login') {
-        setPassMsg({ text: 'Por segurança, faça login novamente antes de alterar a senha.', type: 'error' });
+      if (err?.code === 'auth/requires-recent-login') {
+        setPassMsg({ text: 'Por segurança, entre novamente na conta antes de alterar a senha.', type: 'error' });
       } else {
         setPassMsg({ text: 'Erro ao alterar a senha. Tente novamente.', type: 'error' });
       }
@@ -111,139 +131,139 @@ export default function ProfileModal({
     }
   };
 
-  const userInitial = displayName 
-    ? displayName.charAt(0).toUpperCase() 
-    : currentUser?.email 
-    ? currentUser.email.charAt(0).toUpperCase() 
-    : 'U';
+  const handleExport = (format) => {
+    triggerDownload(exportUserCollection(comics, format));
+  };
+
+  const handleDeleteAccount = async () => {
+    if (deleteConfirmText.trim().toUpperCase() !== 'EXCLUIR') return;
+    setDeletingAccount(true);
+    setDeleteError('');
+    try {
+      await deleteUserAccountCompletely(currentUser);
+      onAccountDeleted?.();
+      onClose?.();
+    } catch (err) {
+      if (err?.code === 'auth/requires-recent-login') {
+        setDeleteError('Por segurança, saia e entre novamente na sua conta para confirmar a exclusão permanente.');
+      } else {
+        setDeleteError('Não foi possível excluir sua conta agora. Tente novamente.');
+      }
+    } finally {
+      setDeletingAccount(false);
+    }
+  };
+
+  const userInitial = displayName
+    ? displayName.charAt(0).toUpperCase()
+    : currentUser?.email
+      ? currentUser.email.charAt(0).toUpperCase()
+      : 'U';
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fadeIn font-sans">
-      <div className="bg-[#0D1527] border border-slate-800 w-full max-w-lg rounded-3xl p-5 sm:p-6 shadow-2xl space-y-5 max-h-[90vh] overflow-y-auto">
-        {/* Header do Modal */}
-        <div className="flex items-center justify-between border-b border-slate-800/80 pb-3">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm">
+      <div className="surface-card border border-[var(--border-subtle)] w-full max-w-lg rounded-2xl p-5 sm:p-6 shadow-2xl space-y-5 max-h-[90vh] overflow-y-auto">
+        <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-3">
           <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-amber-400">
+            <div className="w-9 h-9 rounded-xl bg-[var(--accent)]/15 border border-[var(--accent)]/40 flex items-center justify-center text-[var(--accent)]">
               <User className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="text-sm sm:text-base font-bold text-white">Meu Perfil</h3>
-              <p className="text-[11px] text-slate-400">Gerencie suas credenciais e coleção</p>
+              <h3 className="text-sm sm:text-base font-bold text-[var(--text-primary)]">Meu Perfil</h3>
+              <p className="text-[11px] text-[var(--text-secondary)]">Conta, privacidade LGPD e backup</p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition"
+            aria-label="Fechar perfil"
+            className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        {/* Resumo da Conta */}
-        <div className="bg-slate-950/70 border border-slate-800/80 rounded-2xl p-4 flex items-center gap-3.5">
-          <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-amber-500 to-amber-300 text-slate-950 font-black text-xl flex items-center justify-center shrink-0 shadow-lg shadow-amber-500/20">
+        {/* Resumo da Conta (sem UID técnico exposto) */}
+        <div className="bg-[var(--bg-elevated)] border border-[var(--border-subtle)] rounded-xl p-4 flex items-center gap-3.5">
+          <div className="w-12 h-12 rounded-xl bg-[var(--accent)] text-white font-black text-xl flex items-center justify-center shrink-0">
             {currentUser?.photoURL ? (
-              <img src={currentUser.photoURL} alt={displayName} className="w-full h-full rounded-2xl object-cover" />
+              <img src={currentUser.photoURL} alt={displayName} className="w-full h-full rounded-xl object-cover" />
             ) : (
               userInitial
             )}
           </div>
           <div className="overflow-hidden flex-1 min-w-0 space-y-1">
-            <div className="flex items-center gap-2">
-              <h4 className="text-sm font-bold text-white truncate">
-                {displayName || 'Colecionador Sem Nome'}
+            <div className="flex items-center gap-2 flex-wrap">
+              <h4 className="text-sm font-bold text-[var(--text-primary)] truncate">
+                {displayName || 'Colecionador'}
               </h4>
-              <span className={`text-[10px] px-2 py-0.5 rounded-full font-semibold border ${
-                isGoogleUser 
-                  ? 'bg-blue-500/15 text-blue-400 border-blue-500/30' 
-                  : 'bg-amber-500/15 text-amber-400 border-amber-500/30'
-              }`}>
-                {isGoogleUser ? 'Google Auth' : 'E-mail / Senha'}
+              <span className="text-[10px] px-2 py-0.5 rounded-full font-semibold border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)]">
+                {isGoogleUser ? 'Conta Google' : 'E-mail e senha'}
               </span>
             </div>
-            <p className="text-xs text-slate-400 truncate flex items-center gap-1.5">
-              <Mail className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-              <span>{currentUser?.email || 'Sem e-mail associado'}</span>
+            <p className="text-xs text-[var(--text-secondary)] truncate flex items-center gap-1.5">
+              <Mail className="w-3.5 h-3.5 shrink-0" />
+              <span>{currentUser?.email || 'Modo visitante local'}</span>
             </p>
-            {currentUser?.uid && (
-              <div className="flex items-center gap-2 text-[10px] text-slate-500 pt-0.5">
-                <span className="font-mono truncate">UID: {currentUser.uid}</span>
-                <button
-                  type="button"
-                  onClick={handleCopyUid}
-                  className="hover:text-amber-400 transition"
-                  title="Copiar UID"
-                >
-                  {copiedUid ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
-                </button>
-              </div>
-            )}
           </div>
         </div>
 
-        {/* Formulário: Atualizar Nome de Exibição */}
-        <form onSubmit={handleUpdateName} className="bg-slate-900/40 border border-slate-800/80 rounded-2xl p-4 space-y-3">
-          <div className="flex items-center justify-between">
-            <label className="text-xs font-bold text-slate-300 flex items-center gap-1.5">
-              <User className="w-3.5 h-3.5 text-amber-400" />
-              <span>Atualizar Nome de Exibição</span>
-            </label>
-          </div>
-
+        {/* Atualizar Nome */}
+        <form onSubmit={handleUpdateName} className="bg-[var(--bg-elevated)] border border-[var(--border-subtle)] rounded-xl p-4 space-y-3">
+          <label className="text-xs font-bold text-[var(--text-primary)] flex items-center gap-1.5">
+            <User className="w-3.5 h-3.5 text-[var(--accent)]" />
+            <span>Nome de Exibição</span>
+          </label>
           <div className="flex items-center gap-2">
             <input
               type="text"
               value={displayName}
               onChange={(e) => setDisplayName(e.target.value)}
               placeholder="Seu nome"
-              className="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-amber-500"
+              className="flex-1 min-h-[42px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg px-3 text-xs text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
             />
             <button
               type="submit"
               disabled={savingName}
-              className="py-2 px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs transition active:scale-95 disabled:opacity-50 shrink-0"
+              className="min-h-[42px] px-4 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white font-bold text-xs transition disabled:opacity-50 shrink-0"
             >
               {savingName ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'Salvar'}
             </button>
           </div>
-
           {nameMsg.text && (
-            <p className={`text-[11px] flex items-center gap-1 ${nameMsg.type === 'success' ? 'text-emerald-400' : 'text-rose-400'}`}>
+            <p className={`text-[11px] flex items-center gap-1 ${nameMsg.type === 'success' ? 'text-[var(--status-success)]' : 'text-[var(--status-danger)]'}`}>
               {nameMsg.type === 'success' ? <CheckCircle className="w-3 h-3" /> : <AlertCircle className="w-3 h-3" />}
               <span>{nameMsg.text}</span>
             </p>
           )}
         </form>
 
-        {/* Formulário: Trocar Senha (apenas para usuários com e-mail/senha) */}
-        {!isGoogleUser && (
-          <form onSubmit={handleChangePassword} className="bg-slate-900/40 border border-slate-800/80 rounded-2xl p-4 space-y-3">
-            <label className="text-xs font-bold text-slate-300 flex items-center gap-1.5">
-              <KeyRound className="w-3.5 h-3.5 text-cyan-400" />
-              <span>Alterar Senha de Acesso</span>
+        {/* Alterar Senha */}
+        {!isGoogleUser && currentUser && (
+          <form onSubmit={handleChangePassword} className="bg-[var(--bg-elevated)] border border-[var(--border-subtle)] rounded-xl p-4 space-y-3">
+            <label className="text-xs font-bold text-[var(--text-primary)] flex items-center gap-1.5">
+              <KeyRound className="w-3.5 h-3.5 text-[var(--accent)]" />
+              <span>Alterar Senha</span>
             </label>
-
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <input
                 type="password"
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
-                placeholder="Nova senha (min. 6 carac.)"
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-cyan-500"
+                placeholder="Nova senha (mín. 6)"
+                className="w-full min-h-[42px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg px-3 text-xs text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
               />
               <input
                 type="password"
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
                 placeholder="Confirmar nova senha"
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-cyan-500"
+                className="w-full min-h-[42px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg px-3 text-xs text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
               />
             </div>
-
-            <div className="flex items-center justify-between pt-1">
+            <div className="flex items-center justify-between gap-2">
               {passMsg.text ? (
-                <p className={`text-[11px] flex items-center gap-1 ${passMsg.type === 'success' ? 'text-emerald-400' : 'text-rose-400'}`}>
+                <p className={`text-[11px] flex items-center gap-1 ${passMsg.type === 'success' ? 'text-[var(--status-success)]' : 'text-[var(--status-danger)]'}`}>
                   {passMsg.type === 'success' ? <CheckCircle className="w-3 h-3" /> : <AlertCircle className="w-3 h-3" />}
                   <span>{passMsg.text}</span>
                 </p>
@@ -251,7 +271,7 @@ export default function ProfileModal({
               <button
                 type="submit"
                 disabled={savingPass}
-                className="py-2 px-4 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-bold text-xs transition active:scale-95 disabled:opacity-50 shrink-0"
+                className="min-h-[40px] px-4 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] font-bold text-xs transition disabled:opacity-50 shrink-0"
               >
                 {savingPass ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'Atualizar Senha'}
               </button>
@@ -259,62 +279,131 @@ export default function ProfileModal({
           </form>
         )}
 
-        {/* Sessão e Conexão Contínua */}
-        <div className="p-3.5 bg-slate-900/70 rounded-2xl border border-slate-800 space-y-1.5">
-          <div className="flex items-center justify-between gap-3">
-            <div>
-              <p className="text-xs font-bold text-white flex items-center gap-1.5">
-                <ShieldCheck className="w-4 h-4 text-amber-400" />
-                <span>Manter usuário conectado</span>
-              </p>
-              <p className="text-[11px] text-slate-400 leading-tight">
-                Permanece logado ao fechar o navegador. Ao reabrir o sistema, entra direto na sua conta.
-              </p>
-            </div>
-            <label className="relative inline-flex items-center cursor-pointer shrink-0">
-              <input
-                type="checkbox"
-                checked={keepLoggedIn}
-                onChange={handleToggleKeepLoggedIn}
-                className="w-4 h-4 rounded border-slate-700 text-amber-500 focus:ring-amber-500 bg-slate-950"
-              />
-            </label>
+        {/* Exportação / Portabilidade LGPD */}
+        <div className="bg-[var(--bg-elevated)] border border-[var(--border-subtle)] rounded-xl p-4 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <h4 className="text-xs font-bold text-[var(--text-primary)] flex items-center gap-1.5">
+              <Download className="w-3.5 h-3.5 text-[var(--accent)]" />
+              <span>Exportar Minha Coleção (Portabilidade LGPD)</span>
+            </h4>
+            <span className="text-[10px] font-mono text-[var(--text-muted)]">{comics.length} HQs</span>
           </div>
-        </div>
-
-        {/* Zona de Perigo: Zerar Minha Coleção */}
-        <div className="border border-rose-500/40 bg-rose-500/5 rounded-2xl p-4 space-y-2.5">
-          <div className="flex items-center gap-2 text-rose-400">
-            <ShieldAlert className="w-4 h-4 shrink-0" />
-            <h4 className="text-xs font-bold uppercase tracking-wider">Zona de Risco: Zerar Coleção</h4>
-          </div>
-          <p className="text-[11px] text-slate-300 leading-relaxed">
-            Deseja reiniciar seu catálogo do zero? Esta ação apagará permanentemente todas as suas HQs, edições marcadas e vínculos de capa da sua conta.
+          <p className="text-[11px] text-[var(--text-secondary)]">
+            Baixe uma cópia completa dos seus dados a qualquer momento em JSON ou planilha CSV compatível com Excel.
           </p>
-          <div className="pt-1">
+          <div className="flex gap-2">
             <button
               type="button"
-              onClick={onOpenClearConfirm}
-              className="py-2 px-3 rounded-xl bg-rose-600/80 hover:bg-rose-600 text-white text-xs font-bold transition flex items-center gap-1.5 shadow-md shadow-rose-600/20 active:scale-95 cursor-pointer"
+              onClick={() => handleExport('json')}
+              className="flex-1 min-h-[42px] px-3 rounded-lg bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] text-xs font-semibold flex items-center justify-center gap-1.5 transition"
             >
-              <Trash2 className="w-3.5 h-3.5" />
-              <span>Zerar Minha Coleção...</span>
+              <FileJson className="w-3.5 h-3.5 text-[var(--accent)]" />
+              <span>Backup JSON</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleExport('csv')}
+              className="flex-1 min-h-[42px] px-3 rounded-lg bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] text-xs font-semibold flex items-center justify-center gap-1.5 transition"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5 text-[var(--status-success)]" />
+              <span>Planilha CSV</span>
             </button>
           </div>
         </div>
 
-        {/* Botão Fechar Rodapé */}
-        <div className="pt-2">
+        {/* Sessão */}
+        <div className="p-3.5 bg-[var(--bg-elevated)] rounded-xl border border-[var(--border-subtle)] flex items-center justify-between gap-3">
+          <div>
+            <p className="text-xs font-bold text-[var(--text-primary)] flex items-center gap-1.5">
+              <ShieldCheck className="w-4 h-4 text-[var(--accent)]" />
+              <span>Manter conectado</span>
+            </p>
+            <p className="text-[11px] text-[var(--text-secondary)]">
+              Mantém a sessão ativa neste navegador.
+            </p>
+          </div>
+          <input
+            type="checkbox"
+            checked={keepLoggedIn}
+            onChange={handleToggleKeepLoggedIn}
+            className="w-4 h-4 rounded accent-[var(--accent)] cursor-pointer shrink-0"
+          />
+        </div>
+
+        {/* Termos & Privacidade */}
+        {onOpenLegal && (
           <button
             type="button"
-            onClick={onClose}
-            className="w-full py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold transition"
+            onClick={onOpenLegal}
+            className="w-full min-h-[42px] px-3 rounded-xl bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] text-xs font-semibold flex items-center justify-center gap-2 transition"
           >
-            Fechar
+            <Scale className="w-3.5 h-3.5" />
+            <span>Termos de Uso e Política de Privacidade (LGPD)</span>
           </button>
+        )}
+
+        {/* Zona de Risco */}
+        <div className="border border-rose-500/40 bg-rose-500/5 rounded-xl p-4 space-y-3">
+          <div className="flex items-center gap-2 text-rose-500">
+            <ShieldAlert className="w-4 h-4 shrink-0" />
+            <h4 className="text-xs font-bold uppercase tracking-wider">Zona de Risco</h4>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={onOpenClearConfirm}
+              className="min-h-[40px] px-3 rounded-lg bg-rose-600/90 hover:bg-rose-600 text-white text-xs font-bold transition flex items-center gap-1.5"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Zerar Coleção...</span>
+            </button>
+            {currentUser && (
+              <button
+                type="button"
+                onClick={() => setShowDeleteBox(v => !v)}
+                className="min-h-[40px] px-3 rounded-lg border border-rose-500/50 text-rose-500 hover:bg-rose-500/10 text-xs font-bold transition flex items-center gap-1.5"
+              >
+                <UserX className="w-3.5 h-3.5" />
+                <span>Excluir Conta (LGPD)</span>
+              </button>
+            )}
+          </div>
+
+          {showDeleteBox && (
+            <div className="pt-2 border-t border-rose-500/30 space-y-2">
+              <p className="text-[11px] text-[var(--text-secondary)]">
+                Esta ação remove permanentemente sua conta, suas HQs, configurações e dados locais. Digite <strong className="text-rose-500 font-mono">EXCLUIR</strong> para confirmar:
+              </p>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={deleteConfirmText}
+                  onChange={(e) => setDeleteConfirmText(e.target.value)}
+                  placeholder="Digite EXCLUIR"
+                  className="flex-1 min-h-[40px] bg-[var(--bg-surface)] border border-rose-500/40 rounded-lg px-3 text-xs text-[var(--text-primary)] font-mono focus:outline-none"
+                />
+                <button
+                  type="button"
+                  disabled={deleteConfirmText.trim().toUpperCase() !== 'EXCLUIR' || deletingAccount}
+                  onClick={handleDeleteAccount}
+                  className="min-h-[40px] px-3 rounded-lg bg-rose-700 hover:bg-rose-600 text-white text-xs font-bold disabled:opacity-40 transition"
+                >
+                  {deletingAccount ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'Confirmar'}
+                </button>
+              </div>
+              {deleteError && <p className="text-[11px] text-rose-500">{deleteError}</p>}
+            </div>
+          )}
         </div>
+
+        <button
+          type="button"
+          onClick={onClose}
+          className="w-full min-h-[44px] rounded-xl bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] text-xs font-bold transition"
+        >
+          Fechar
+        </button>
       </div>
     </div>
   );
 }
-

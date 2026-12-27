@@ -4,6 +4,9 @@
  * e suporte a fallback progressivo para anos anteriores quando uma capa for rejeitada
  */
 
+import { getAuthHeaders } from '../firebase.js';
+import { lookupCatalogEdition } from './catalogService.js';
+
 export function matchIssueNumber(title, comicOrIssue, maybeIssue) {
   const comicName = maybeIssue !== undefined ? comicOrIssue : '';
   const issueNum = maybeIssue !== undefined ? maybeIssue : comicOrIssue;
@@ -417,109 +420,11 @@ export function scoreCandidate(candidate, cleanTitle, issueNum, prefSeries, extr
 }
 
 /**
- * Busca de contingência da Panini Brasil direto no cliente via proxy CORS público
- * Usado se o backend local ou endpoint serverless estiverem inacessíveis
+ * Stub retrocompatível: o proxy público allorigins.win foi removido na v2.0.0.
+ * A busca oficial da Panini Brasil agora ocorre exclusivamente via Magento 2 GraphQL em /api/scrape-cover.
  */
-export async function searchPaniniClientSide(title, issueNum, rejectedUrls = [], returnAll = false, prefSeries = null) {
-  try {
-    const issueStr = String(issueNum || '1').trim();
-    const issuePad = issueStr.padStart(2, '0');
-    // Consulta prioritária por edição formatada em 2 dígitos (padrão Panini Brasil: "Wolverine 01", "Wolverine 16")
-    const queries = [
-      `${title} ${issuePad}`,
-      `${title} ${issueStr}`,
-      `${title}`
-    ];
-
-    const allFound = [];
-    const seenUrls = new Set();
-
-    for (const q of queries) {
-      try {
-        const targetUrl = `https://panini.com.br/catalogsearch/result/?q=${encodeURIComponent(q)}`;
-        const proxyUrl = `https://api.allorigins.win/raw?url=${encodeURIComponent(targetUrl)}`;
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 4500);
-        const resp = await fetch(proxyUrl, { signal: controller.signal });
-        clearTimeout(timeoutId);
-
-        if (!resp.ok) continue;
-        const html = await resp.text();
-        if (!html) continue;
-
-        let items = [];
-        if (typeof DOMParser !== 'undefined') {
-          const parser = new DOMParser();
-          const doc = parser.parseFromString(html, 'text/html');
-          const liList = doc.querySelectorAll('li.product-item');
-          liList.forEach(li => {
-            const titleEl = li.querySelector('.product-item-link');
-            const imgEl = li.querySelector('img.product-image-photo') || li.querySelector('img');
-            const prodTitle = titleEl ? titleEl.textContent.trim().replace(/\s+/g, ' ') : '';
-            const imgUrl = imgEl ? (imgEl.getAttribute('src') || '') : '';
-            if (prodTitle && imgUrl) {
-              items.push({ prodTitle, imgUrl });
-            }
-          });
-        } else {
-          const itemRegex = /<li[^>]*class=["'][^"']*product-item[^"']*["'][^>]*>([\s\S]*?)<\/li>/gi;
-          const matches = [...html.matchAll(itemRegex)];
-          for (const m of matches) {
-            const content = m[1];
-            const titleMatch = content.match(/class=["'][^"']*product-item-link[^"']*["'][^>]*>\s*([\s\S]*?)\s*<\/a>/i);
-            const prodTitle = titleMatch ? titleMatch[1].trim().replace(/\s+/g, ' ') : '';
-            const imgMatch = content.match(/<img[^>]*class=["'][^"']*product-image-photo[^"']*["'][^>]*src=["']([^"']+)["']/i) ||
-                             content.match(/<img[^>]*src=["']([^"']+)["']/i);
-            const imgUrl = imgMatch ? imgMatch[1] : '';
-            if (prodTitle && imgUrl) {
-              items.push({ prodTitle, imgUrl });
-            }
-          }
-        }
-
-        for (const item of items) {
-          let { prodTitle, imgUrl } = item;
-          if (!matchIssueNumber(prodTitle, title, issueNum)) continue;
-
-          imgUrl = imgUrl.replace(/&amp;/g, '&');
-          if (imgUrl.includes('-S170-')) {
-            imgUrl = imgUrl.replace('-S170-', '-S300-');
-          }
-          if (imgUrl.includes('/media/catalog/product/')) {
-            imgUrl = imgUrl.split('?')[0];
-          }
-
-          if (rejectedUrls.includes(imgUrl) || seenUrls.has(imgUrl)) continue;
-          seenUrls.add(imgUrl);
-
-          const yearMatch = prodTitle.match(/\b(20[0-2][0-9]|19[5-9][0-9])\b/);
-          const parsedYear = yearMatch ? parseInt(yearMatch[1], 10) : 2020;
-
-          allFound.push({
-            title: prodTitle,
-            coverUrl: imgUrl,
-            source: 'Panini Brasil (panini.com.br)',
-            year: parsedYear
-          });
-        }
-
-        if (allFound.length > 0 && !returnAll) {
-          allFound.sort((a, b) => scoreCandidate(b, title, issueNum, prefSeries) - scoreCandidate(a, title, issueNum, prefSeries));
-          return allFound[0];
-        }
-      } catch {
-        // prosseguir para próxima query
-      }
-    }
-
-    if (allFound.length > 0) {
-      allFound.sort((a, b) => scoreCandidate(b, title, issueNum, prefSeries) - scoreCandidate(a, title, issueNum, prefSeries));
-      return returnAll ? allFound : allFound[0];
-    }
-    return returnAll ? [] : null;
-  } catch {
-    return returnAll ? [] : null;
-  }
+export async function searchPaniniClientSide(_title, _issueNum, _rejectedUrls = [], returnAll = false) {
+  return returnAll ? [] : null;
 }
 
 // Cache em memória da sessão do navegador para acelerar navegação entre edições
@@ -557,25 +462,80 @@ export async function searchIssueCover(comic, issueNum, rejectedUrls = []) {
   if (rejectedUrls.length === 0) {
     const cached = getClientCache(cacheKey);
     if (cached) return cached;
+
+    // 0. Catálogo Mestre Compartilhado (cache hit global instantâneo sem scraping)
+    const catalogHit = await lookupCatalogEdition({
+      isbn: issueNum === 1 ? (comic.isbn || '') : '',
+      title,
+      issueNumber: issueNum
+    }).catch(() => null);
+    if (catalogHit?.coverUrl && !rejectedUrls.includes(catalogHit.coverUrl)) {
+      const resObj = {
+        found: true,
+        coverUrl: catalogHit.coverUrl,
+        source: catalogHit.source || 'Catálogo Compartilhado',
+        year: parseInt(catalogHit.startYear || '2024', 10) || 2024,
+        title: catalogHit.title || `${title} #${issue}`,
+        candidates: [{
+          coverUrl: catalogHit.coverUrl,
+          source: catalogHit.source || 'Catálogo Compartilhado',
+          year: parseInt(catalogHit.startYear || '2024', 10) || 2024,
+          title: catalogHit.title || `${title} #${issue}`
+        }]
+      };
+      setClientCache(cacheKey, resObj);
+      return resObj;
+    }
   }
 
   const extraMeta = { mainHero, brazilPublisher, issueTitle, startYear };
-  const extraParams = `&hero=${encodeURIComponent(mainHero)}&brazilPub=${encodeURIComponent(brazilPublisher)}&issueTitle=${encodeURIComponent(issueTitle)}&startYear=${encodeURIComponent(startYear)}`;
-  const rejectedParam = rejectedUrls.length > 0 ? `&rejected=${encodeURIComponent(rejectedUrls.join(','))}` : '';
-
   const prefSeries = comic.preferredSeries;
-  const prefYearParam = prefSeries?.year ? `&prefYear=${encodeURIComponent(prefSeries.year)}` : '';
-  const prefVolParam = prefSeries?.volume ? `&prefVol=${encodeURIComponent(prefSeries.volume)}` : '';
-  const prefSrcParam = prefSeries?.source ? `&prefSource=${encodeURIComponent(prefSeries.source)}` : '';
-  const prefParams = `${prefYearParam}${prefVolParam}${prefSrcParam}`;
+  const authHeaders = await getAuthHeaders().catch(() => ({}));
 
-  // 1. Endpoint Serverless /api/scrape-cover (Vercel / Vite Dev Middleware com busca paralela Panini + Bing + Fandom + GoogleBooks)
+  // 1. Endpoint Serverless unificado /api/scrape-cover (Panini GraphQL + Mercado Livre + Conectores + Fandom + Google Books)
   try {
-    const relativeUrl = `/api/scrape-cover?title=${encodeURIComponent(title)}&issue=${encodeURIComponent(issue)}&publisher=${encodeURIComponent(publisher)}${rejectedParam}${prefParams}${extraParams}`;
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 7500);
+    const timeoutId = setTimeout(() => controller.abort(), 8000);
+    const usePost = rejectedUrls.length > 0;
 
-    const resp = await fetch(relativeUrl, { signal: controller.signal });
+    let resp;
+    if (usePost) {
+      resp = await fetch('/api/scrape-cover', {
+        method: 'POST',
+        signal: controller.signal,
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
+        body: JSON.stringify({
+          title,
+          issue,
+          publisher,
+          brazilPub: brazilPublisher,
+          hero: mainHero,
+          issueTitle,
+          startYear,
+          rejected: rejectedUrls,
+          prefYear: prefSeries?.year || undefined,
+          prefVol: prefSeries?.volume || undefined,
+          prefSource: prefSeries?.source || undefined
+        })
+      });
+    } else {
+      const qs = new URLSearchParams({
+        title,
+        issue,
+        publisher,
+        brazilPub: brazilPublisher,
+        hero: mainHero,
+        issueTitle,
+        startYear
+      });
+      if (prefSeries?.year) qs.set('prefYear', String(prefSeries.year));
+      if (prefSeries?.volume) qs.set('prefVol', String(prefSeries.volume));
+      if (prefSeries?.source) qs.set('prefSource', String(prefSeries.source));
+      resp = await fetch(`/api/scrape-cover?${qs.toString()}`, {
+        signal: controller.signal,
+        headers: authHeaders
+      });
+    }
     clearTimeout(timeoutId);
 
     if (resp.ok) {
@@ -594,39 +554,10 @@ export async function searchIssueCover(comic, issueNum, rejectedUrls = []) {
       }
     }
   } catch {
-    // Prosseguir para fallback apenas se necessário
+    // Fallback client-side abaixo
   }
 
-  // 2. Endpoint Express local porta 3001 (somente em localhost)
-  const isLocalHost = typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
-  if (isLocalHost) {
-    try {
-      const backendUrl = `http://localhost:3001/api/scrape-cover?title=${encodeURIComponent(title)}&issue=${encodeURIComponent(issue)}&publisher=${encodeURIComponent(publisher)}${rejectedParam}${prefParams}${extraParams}`;
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 3500);
-
-      const resp = await fetch(backendUrl, { signal: controller.signal });
-      clearTimeout(timeoutId);
-
-      if (resp.ok) {
-        const data = await resp.json();
-        if (data && data.found && data.coverUrl && !rejectedUrls.includes(data.coverUrl)) {
-          return {
-            found: true,
-            coverUrl: data.coverUrl,
-            source: data.source || 'Panini Brasil / Web',
-            year: data.year || 2025,
-            title: data.title || `${title} #${issue}`,
-            candidates: data.candidates || []
-          };
-        }
-      }
-    } catch {
-      // Prosseguir para fallback no cliente
-    }
-  }
-
-  // 3. Fallback rápido no cliente: Fandom Top 2 + Google Books + OpenLibrary em paralelo (sem proxies lentos)
+  // 2. Fallback rápido no cliente: Fandom Top 2 + Google Books + OpenLibrary em paralelo
   try {
     const [fandomRes, gbRes, olRes] = await Promise.allSettled([
       searchFandomClient(title, issueNum, publisher, rejectedUrls, prefSeries, false, extraMeta),
@@ -844,10 +775,14 @@ export async function searchOpenLibraryClient(title, issueNum, rejectedUrls = []
   const candidates = [];
   const seenUrls = new Set();
 
-  for (const q of queries) {
+  const limitedQueries = Array.from(new Set(queries)).slice(0, 3);
+  await Promise.allSettled(limitedQueries.map(async (q) => {
     try {
-      const olUrl = `https://openlibrary.org/search.json?q=${encodeURIComponent(q)}&limit=10`;
-      const olResp = await fetch(olUrl);
+      const controller = new AbortController();
+      const tid = setTimeout(() => controller.abort(), 3000);
+      const olUrl = `https://openlibrary.org/search.json?q=${encodeURIComponent(q)}&limit=8`;
+      const olResp = await fetch(olUrl, { signal: controller.signal });
+      clearTimeout(tid);
       if (olResp.ok) {
         const olData = await olResp.json();
         if (olData.docs?.length > 0) {
@@ -868,7 +803,7 @@ export async function searchOpenLibraryClient(title, issueNum, rejectedUrls = []
         }
       }
     } catch {}
-  }
+  }));
 
   candidates.sort((a, b) => scoreCandidate(b, cleanTitle, issueNum, prefSeries, extraMeta) - scoreCandidate(a, cleanTitle, issueNum, prefSeries, extraMeta));
   return returnAll ? candidates : (candidates[0] || null);
@@ -894,21 +829,53 @@ export async function searchAllIssueCovers(comic, issueNum, rejectedUrls = []) {
   }
 
   const extraMeta = { mainHero, brazilPublisher, issueTitle, startYear };
-  const extraParams = `&hero=${encodeURIComponent(mainHero)}&brazilPub=${encodeURIComponent(brazilPublisher)}&issueTitle=${encodeURIComponent(issueTitle)}&startYear=${encodeURIComponent(startYear)}`;
-  const rejectedParam = rejectedUrls.length > 0 ? `&rejected=${encodeURIComponent(rejectedUrls.join(','))}` : '';
-
   const prefSeries = comic.preferredSeries;
-  const prefYearParam = prefSeries?.year ? `&prefYear=${encodeURIComponent(prefSeries.year)}` : '';
-  const prefVolParam = prefSeries?.volume ? `&prefVol=${encodeURIComponent(prefSeries.volume)}` : '';
-  const prefSrcParam = prefSeries?.source ? `&prefSource=${encodeURIComponent(prefSeries.source)}` : '';
-  const prefParams = `${prefYearParam}${prefVolParam}${prefSrcParam}`;
+  const authHeaders = await getAuthHeaders().catch(() => ({}));
 
-  // 1. Endpoint Serverless /api/scrape-cover?all=true (Panini + Bing Portrait + Fandom + GoogleBooks paralelos)
+  // 1. Endpoint Serverless unificado /api/scrape-cover (POST quando há rejeições para preservar vírgulas em URLs)
   try {
-    const url = `/api/scrape-cover?title=${encodeURIComponent(title)}&issue=${encodeURIComponent(issue)}&publisher=${encodeURIComponent(publisher)}&all=true${rejectedParam}${prefParams}${extraParams}`;
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 8000);
-    const resp = await fetch(url, { signal: controller.signal });
+    const timeoutId = setTimeout(() => controller.abort(), 8500);
+    let resp;
+    if (rejectedUrls.length > 0) {
+      resp = await fetch('/api/scrape-cover', {
+        method: 'POST',
+        signal: controller.signal,
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
+        body: JSON.stringify({
+          title,
+          issue,
+          publisher,
+          brazilPub: brazilPublisher,
+          hero: mainHero,
+          issueTitle,
+          startYear,
+          all: true,
+          rejected: rejectedUrls,
+          prefYear: prefSeries?.year || undefined,
+          prefVol: prefSeries?.volume || undefined,
+          prefSource: prefSeries?.source || undefined
+        })
+      });
+    } else {
+      const qs = new URLSearchParams({
+        title,
+        issue,
+        publisher,
+        brazilPub: brazilPublisher,
+        hero: mainHero,
+        issueTitle,
+        startYear,
+        all: 'true'
+      });
+      if (prefSeries?.year) qs.set('prefYear', String(prefSeries.year));
+      if (prefSeries?.volume) qs.set('prefVol', String(prefSeries.volume));
+      if (prefSeries?.source) qs.set('prefSource', String(prefSeries.source));
+      resp = await fetch(`/api/scrape-cover?${qs.toString()}`, {
+        signal: controller.signal,
+        headers: authHeaders
+      });
+    }
     clearTimeout(timeoutId);
 
     if (resp.ok) {
@@ -924,35 +891,10 @@ export async function searchAllIssueCovers(comic, issueNum, rejectedUrls = []) {
       }
     }
   } catch {
-    // Prosseguir para fallback
+    // Fallback client-side abaixo
   }
 
-  // 2. Backend local porta 3001 (somente em localhost)
-  const isLocalHost = typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
-  if (isLocalHost) {
-    try {
-      const backendUrl = `http://localhost:3001/api/scrape-cover?title=${encodeURIComponent(title)}&issue=${encodeURIComponent(issue)}&publisher=${encodeURIComponent(publisher)}&all=true${rejectedParam}${prefParams}${extraParams}`;
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 4000);
-      const resp = await fetch(backendUrl, { signal: controller.signal });
-      clearTimeout(timeoutId);
-
-      if (resp.ok) {
-        const data = await resp.json();
-        if (data && data.candidates && data.candidates.length > 0) {
-          return {
-            found: true,
-            candidates: data.candidates,
-            coverUrl: data.coverUrl || data.candidates[0].coverUrl
-          };
-        }
-      }
-    } catch {
-      // Prosseguir para fallback no cliente
-    }
-  }
-
-  // 3. Fallback rápido no cliente: Fandom Top 2 + Google Books + OpenLibrary (sem allorigins.win)
+  // 2. Fallback rápido no cliente: Fandom Top 2 + Google Books + OpenLibrary
   try {
     const [fandomCandidates, gbCandidates, olCandidates] = await Promise.all([
       searchFandomClient(title, issueNum, publisher, rejectedUrls, prefSeries, true, extraMeta).catch(() => []),

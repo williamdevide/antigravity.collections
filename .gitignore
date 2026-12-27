@@ -10,6 +10,7 @@ lerna-debug.log*
 node_modules
 dist
 dist-ssr
+coverage
 *.local
 
 # Editor directories and files
@@ -23,8 +24,6 @@ dist-ssr
 *.sln
 *.sw?
 
-# Environment
-.env
-.env.local
-.env.*.local
-
+# Environment (bloqueia .env, .env.production, .env.staging, etc.)
+.env*
+!.env.example

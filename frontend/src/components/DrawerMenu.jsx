@@ -1,80 +1,131 @@
-import React from 'react';
-import { 
-  X, 
-  User, 
-  Settings, 
-  Mic, 
-  Image as ImageIcon, 
-  LogOut, 
-  ShieldCheck, 
-  Sparkles, 
-  BookOpen, 
+import React, { useEffect } from 'react';
+import {
+  X,
+  User,
+  Settings,
+  Mic,
+  Image as ImageIcon,
+  LogOut,
   ChevronRight,
-  HardDrive,
   Cloud,
-  Database
+  Database,
+  Info,
+  Scale
 } from 'lucide-react';
 import { APP_NAME, APP_VERSION } from '../version';
 import AppLogo from './AppLogo';
 
-export default function DrawerMenu({ 
-  isOpen, 
-  onClose, 
-  currentUser, 
-  coverStats, 
+export default function DrawerMenu({
+  isOpen,
+  onClose,
+  currentUser,
+  coverStats,
   missingMetadataCount = 0,
-  onOpenProfile, 
-  onOpenSettings, 
-  onOpenVoice, 
-  onOpenCoverSearch, 
+  onOpenProfile,
+  onOpenSettings,
+  onOpenVoice,
+  onOpenCoverSearch,
   onOpenMissingData,
-  onLogout 
+  onOpenAbout,
+  onOpenLegal,
+  onLogout
 }) {
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e) => { if (e.key === 'Escape') onClose?.(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
-  const userInitial = currentUser?.displayName 
-    ? currentUser.displayName.charAt(0).toUpperCase() 
-    : currentUser?.email 
-    ? currentUser.email.charAt(0).toUpperCase() 
-    : 'U';
+  const userInitial = currentUser?.displayName
+    ? currentUser.displayName.charAt(0).toUpperCase()
+    : currentUser?.email
+      ? currentUser.email.charAt(0).toUpperCase()
+      : 'U';
 
-  const userEmail = currentUser?.email || 'Modo Convidado Local';
+  const userEmail = currentUser?.email || 'Modo visitante local';
   const userName = currentUser?.displayName || (currentUser?.email ? currentUser.email.split('@')[0] : 'Visitante');
 
+  const navItems = [
+    {
+      label: 'Meu Perfil',
+      desc: 'Conta, backup JSON/CSV e LGPD',
+      icon: User,
+      onClick: onOpenProfile
+    },
+    {
+      label: 'Entrada por Voz',
+      desc: 'Cadastre HQs falando em português',
+      icon: Mic,
+      onClick: onOpenVoice
+    },
+    {
+      label: 'Status de Capas',
+      desc: 'Curadoria e progresso de imagens',
+      icon: ImageIcon,
+      badge: `${coverStats?.percentage || 0}%`,
+      onClick: onOpenCoverSearch
+    },
+    {
+      label: 'Completar Faltantes',
+      desc: 'Preencher campos vazios e sinopses',
+      icon: Database,
+      badge: missingMetadataCount > 0 ? `${missingMetadataCount}` : null,
+      onClick: onOpenMissingData
+    },
+    {
+      label: 'Configurações',
+      desc: 'Temas Milkfed, densidade e vibração',
+      icon: Settings,
+      onClick: onOpenSettings
+    },
+    {
+      label: 'Sobre o App',
+      desc: 'Milkfed Devs && Reqs Lords',
+      icon: Info,
+      onClick: onOpenAbout
+    },
+    {
+      label: 'Termos & Privacidade',
+      desc: 'LGPD e direitos do usuário',
+      icon: Scale,
+      onClick: onOpenLegal
+    }
+  ];
+
   return (
-    <div className="fixed inset-0 z-50 flex animate-fadeIn font-sans">
-      {/* Backdrop */}
-      <div 
-        className="fixed inset-0 bg-black/75 backdrop-blur-sm transition-opacity"
+    <div className="fixed inset-0 z-50 flex">
+      <div
+        className="fixed inset-0 bg-black/70 backdrop-blur-sm"
         onClick={onClose}
       />
 
-      {/* Gaveta Lateral (Drawer) */}
-      <div className="relative w-80 max-w-[85vw] bg-[#0c1424] border-r border-slate-800 p-5 shadow-2xl flex flex-col justify-between z-10 animate-slideRight">
-        {/* Topo do Drawer */}
-        <div className="space-y-6">
-          {/* Header com Logo e Botão Fechar */}
-          <div className="flex items-center justify-between border-b border-slate-800/80 pb-4">
+      <aside className="relative w-80 max-w-[85vw] bg-[var(--bg-surface)] border-r border-[var(--border-subtle)] p-5 shadow-2xl flex flex-col justify-between z-10 overflow-y-auto">
+        <div className="space-y-5">
+          {/* Header */}
+          <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-4">
             <div className="flex items-center gap-2.5">
               <AppLogo size="sm" />
               <div>
-                <h3 className="text-sm font-black text-white">{APP_NAME}</h3>
-                <span className="text-[10px] text-amber-400 font-mono">v{APP_VERSION}</span>
+                <h3 className="text-sm font-extrabold text-[var(--text-primary)]">{APP_NAME}</h3>
+                <span className="text-[10px] text-[var(--accent)] font-mono font-semibold">v{APP_VERSION}</span>
               </div>
             </div>
             <button
               type="button"
               onClick={onClose}
-              className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition"
-              title="Fechar Menu"
+              aria-label="Fechar menu"
+              className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition"
             >
               <X className="w-5 h-5" />
             </button>
           </div>
 
-          {/* Card do Usuário Logado */}
-          <div className="bg-slate-950/70 border border-slate-800/90 rounded-2xl p-3.5 flex items-center gap-3">
-            <div className="w-11 h-11 rounded-xl bg-gradient-to-tr from-amber-500 to-amber-300 text-slate-950 font-black text-lg flex items-center justify-center shrink-0 shadow-md shadow-amber-500/20">
+          {/* Card do usuário */}
+          <div className="bg-[var(--bg-elevated)] border border-[var(--border-subtle)] rounded-xl p-3.5 flex items-center gap-3">
+            <div className="w-11 h-11 rounded-xl bg-[var(--accent)] text-white font-black text-lg flex items-center justify-center shrink-0">
               {currentUser?.photoURL ? (
                 <img src={currentUser.photoURL} alt={userName} className="w-full h-full rounded-xl object-cover" />
               ) : (
@@ -82,148 +133,67 @@ export default function DrawerMenu({
               )}
             </div>
             <div className="overflow-hidden min-w-0 flex-1">
-              <h4 className="text-xs font-bold text-white truncate leading-tight">{userName}</h4>
-              <p className="text-[11px] text-slate-400 truncate mt-0.5 leading-tight">{userEmail}</p>
-              <div className="flex items-center gap-1.5 mt-1.5">
-                <span className="inline-flex items-center gap-1 text-[9px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
-                  <Cloud className="w-2.5 h-2.5" />
-                  <span>Sincronizado</span>
-                </span>
-              </div>
+              <h4 className="text-xs font-bold text-[var(--text-primary)] truncate">{userName}</h4>
+              <p className="text-[11px] text-[var(--text-secondary)] truncate">{userEmail}</p>
+              <span className="mt-1 inline-flex items-center gap-1 text-[10px] font-semibold text-[var(--status-success)]">
+                <Cloud className="w-3 h-3" />
+                <span>{currentUser ? 'Sincronizado' : 'Local'}</span>
+              </span>
             </div>
           </div>
 
-          {/* Lista de Navegação Principal */}
+          {/* Navegação unificada sem excesso de cores */}
           <nav className="space-y-1.5">
-            {/* 1. Meu Perfil */}
-            <button
-              type="button"
-              onClick={() => { onClose(); onOpenProfile(); }}
-              className="w-full flex items-center justify-between p-3 rounded-xl bg-slate-900/50 hover:bg-slate-800 border border-slate-800/60 text-slate-200 transition group active:scale-98 text-left"
-            >
-              <div className="flex items-center gap-3">
-                <div className="w-8 h-8 rounded-lg bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-400 group-hover:bg-amber-500/20 transition">
-                  <User className="w-4 h-4" />
-                </div>
-                <div>
-                  <span className="text-xs font-bold text-white block">Meu Perfil</span>
-                  <span className="text-[10px] text-slate-400 block">Dados da conta e zerar coleção</span>
-                </div>
-              </div>
-              <ChevronRight className="w-4 h-4 text-slate-500 group-hover:text-amber-400 transition" />
-            </button>
-
-            {/* 2. Entrada por Voz */}
-            <button
-              type="button"
-              onClick={() => { onClose(); onOpenVoice(); }}
-              className="w-full flex items-center justify-between p-3 rounded-xl bg-slate-900/50 hover:bg-slate-800 border border-slate-800/60 text-slate-200 transition group active:scale-98 text-left"
-            >
-              <div className="flex items-center gap-3">
-                <div className="w-8 h-8 rounded-lg bg-cyan-500/10 border border-cyan-500/20 flex items-center justify-center text-cyan-400 group-hover:bg-cyan-500/20 transition">
-                  <Mic className="w-4 h-4" />
-                </div>
-                <div>
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-xs font-bold text-white">Entrada por Voz</span>
-                    <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/30">
-                      Novo!
-                    </span>
+            {navItems.map((item) => {
+              if (!item.onClick) return null;
+              const Icon = item.icon;
+              return (
+                <button
+                  key={item.label}
+                  type="button"
+                  onClick={() => { onClose(); item.onClick(); }}
+                  className="w-full min-h-[48px] flex items-center justify-between p-2.5 rounded-xl bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-left transition group"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-8 h-8 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center justify-center text-[var(--accent)] shrink-0">
+                      <Icon className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-xs font-bold text-[var(--text-primary)] truncate">{item.label}</span>
+                        {item.badge && (
+                          <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-[var(--accent)]/15 text-[var(--accent)]">
+                            {item.badge}
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-[10px] text-[var(--text-secondary)] block truncate">{item.desc}</span>
+                    </div>
                   </div>
-                  <span className="text-[10px] text-slate-400 block">Cadastre HQs falando naturalmente</span>
-                </div>
-              </div>
-              <ChevronRight className="w-4 h-4 text-slate-500 group-hover:text-cyan-400 transition" />
-            </button>
-
-            {/* 3. Configurações */}
-            <button
-              type="button"
-              onClick={() => { onClose(); onOpenSettings(); }}
-              className="w-full flex items-center justify-between p-3 rounded-xl bg-slate-900/50 hover:bg-slate-800 border border-slate-800/60 text-slate-200 transition group active:scale-98 text-left"
-            >
-              <div className="flex items-center gap-3">
-                <div className="w-8 h-8 rounded-lg bg-purple-500/10 border border-purple-500/20 flex items-center justify-center text-purple-400 group-hover:bg-purple-500/20 transition">
-                  <Settings className="w-4 h-4" />
-                </div>
-                <div>
-                  <span className="text-xs font-bold text-white block">Configurações</span>
-                  <span className="text-[10px] text-slate-400 block">Cores de fundo e preferências</span>
-                </div>
-              </div>
-              <ChevronRight className="w-4 h-4 text-slate-500 group-hover:text-purple-400 transition" />
-            </button>
-
-            {/* 4. Status de Busca de Capas */}
-            <button
-              type="button"
-              onClick={() => { onClose(); onOpenCoverSearch(); }}
-              className="w-full flex items-center justify-between p-3 rounded-xl bg-slate-900/50 hover:bg-slate-800 border border-slate-800/60 text-slate-200 transition group active:scale-98 text-left"
-            >
-              <div className="flex items-center gap-3">
-                <div className="w-8 h-8 rounded-lg bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400 group-hover:bg-emerald-500/20 transition">
-                  <ImageIcon className="w-4 h-4" />
-                </div>
-                <div>
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-xs font-bold text-white">Status de Capas</span>
-                    <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                      {coverStats?.percentage || 0}%
-                    </span>
-                  </div>
-                  <span className="text-[10px] text-slate-400 block">Robô de capas em 2º plano</span>
-                </div>
-              </div>
-              <ChevronRight className="w-4 h-4 text-slate-500 group-hover:text-emerald-400 transition" />
-            </button>
-
-            {/* 5. Completar Dados Faltantes */}
-            <button
-              type="button"
-              onClick={() => { onClose(); onOpenMissingData?.(); }}
-              className="w-full flex items-center justify-between p-3 rounded-xl bg-slate-900/50 hover:bg-slate-800 border border-slate-800/60 text-slate-200 transition group active:scale-98 text-left"
-            >
-              <div className="flex items-center gap-3">
-                <div className="w-8 h-8 rounded-lg bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400 group-hover:bg-indigo-500/20 transition">
-                  <Database className="w-4 h-4" />
-                </div>
-                <div>
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-xs font-bold text-white">Completar Faltantes</span>
-                    {missingMetadataCount > 0 && (
-                      <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
-                        {missingMetadataCount} HQ{missingMetadataCount > 1 ? 's' : ''}
-                      </span>
-                    )}
-                  </div>
-                  <span className="text-[10px] text-slate-400 block">Buscar só campos vazios e sinopses</span>
-                </div>
-              </div>
-              <ChevronRight className="w-4 h-4 text-slate-500 group-hover:text-indigo-400 transition" />
-            </button>
+                  <ChevronRight className="w-4 h-4 text-[var(--text-muted)] group-hover:text-[var(--accent)] shrink-0 transition" />
+                </button>
+              );
+            })}
           </nav>
         </div>
 
-        {/* Rodapé do Drawer */}
-        <div className="border-t border-slate-800/80 pt-4 space-y-3">
-          {/* Botão Sair da Conta */}
-          <button
-            type="button"
-            onClick={() => { onClose(); onLogout(); }}
-            className="w-full py-2.5 px-3 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-rose-300 text-xs font-bold flex items-center justify-center gap-2 transition active:scale-98"
-          >
-            <LogOut className="w-4 h-4" />
-            <span>Sair da Conta</span>
-          </button>
-
-          <div className="text-center">
-            <p className="text-[10px] text-slate-500 font-mono">
-              Google Antigravity • SENAI Ourinhos Edition
-            </p>
-          </div>
+        {/* Rodapé institucional Milkfed */}
+        <div className="border-t border-[var(--border-subtle)] pt-4 mt-6 space-y-3">
+          {currentUser && (
+            <button
+              type="button"
+              onClick={() => { onClose(); onLogout(); }}
+              className="w-full min-h-[42px] px-3 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-rose-500 text-xs font-bold flex items-center justify-center gap-2 transition"
+            >
+              <LogOut className="w-4 h-4" />
+              <span>Sair da Conta</span>
+            </button>
+          )}
+          <p className="text-center text-[10px] text-[var(--text-muted)] font-mono">
+            Milkfed Devs &amp;&amp; Reqs Lords
+          </p>
         </div>
-      </div>
+      </aside>
     </div>
   );
 }
-

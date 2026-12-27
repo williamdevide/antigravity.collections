@@ -1,15 +1,22 @@
 import { initializeApp, getApps } from 'firebase/app';
-import { 
-  getFirestore, 
-  collection, 
-  doc, 
-  setDoc, 
+import {
+  getFirestore,
+  collection,
+  doc,
+  getDoc,
+  setDoc,
   updateDoc,
-  deleteDoc, 
+  deleteDoc,
   onSnapshot,
   getDocs,
   writeBatch
 } from 'firebase/firestore';
+import {
+  getStorage,
+  ref as storageRef,
+  uploadBytes,
+  getDownloadURL
+} from 'firebase/storage';
 import {
   getAuth,
   signInWithEmailAndPassword,
@@ -23,52 +30,196 @@ import {
   sendPasswordResetEmail,
   updateProfile,
   updatePassword,
+  deleteUser,
   setPersistence,
   browserLocalPersistence,
   browserSessionPersistence
 } from 'firebase/auth';
 
 const firebaseConfig = {
-  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || "AIzaSyCY008uHUTVm1sGxqkb44Uw6LErsdZ1_0I",
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || "antigravitycollections.firebaseapp.com",
-  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || "antigravitycollections",
-  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || "antigravitycollections.firebasestorage.app",
-  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || "669444085449",
-  appId: import.meta.env.VITE_FIREBASE_APP_ID || "1:669444085449:web:cc6c2bc90d87e7e99cdf18"
+  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || '',
+  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || '',
+  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || '',
+  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || '',
+  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || '',
+  appId: import.meta.env.VITE_FIREBASE_APP_ID || ''
 };
 
 let app = null;
 let db = null;
 let auth = null;
+let storage = null;
 let isFirebaseInitialized = false;
 
-try {
-  if (!getApps().length) {
-    app = initializeApp(firebaseConfig);
-  } else {
-    app = getApps()[0];
+const hasFirebaseEnv = Boolean(firebaseConfig.apiKey && firebaseConfig.projectId);
+if (!hasFirebaseEnv) {
+  console.warn('[Firebase] Variáveis VITE_FIREBASE_* ausentes. Operando em modo local offline.');
+} else {
+  try {
+    app = getApps().length ? getApps()[0] : initializeApp(firebaseConfig);
+    db = getFirestore(app);
+    auth = getAuth(app);
+    if (firebaseConfig.storageBucket) {
+      try {
+        storage = getStorage(app);
+      } catch {
+        storage = null;
+      }
+    }
+    isFirebaseInitialized = true;
+  } catch (error) {
+    console.warn('[Firebase] Falha ao inicializar SDK:', error?.message);
   }
-  db = getFirestore(app);
-  auth = getAuth(app);
-  isFirebaseInitialized = true;
-} catch (error) {
-  console.warn('⚠️ Falha ao inicializar o Firebase SDK:', error.message);
 }
 
 const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
+// Whitelist estrita espelhando firestore.rules (100% retrocompatível com a coleção real)
+const ALLOWED_COMIC_KEYS = new Set([
+  'id', 'name', 'type', 'publisher', 'startFrom', 'showHiddenChunks',
+  'ownedNumbers', 'issueStates', 'issueCovers', 'pendingCovers',
+  'rejectedCovers', 'searchedIssues', 'issueTitles', 'manualCovers', 'position',
+  'isCompleted', 'completedUntil', 'highestOpenedChunk', 'expandedChunks',
+  'startYear', 'brazilPublisher', 'mainHero', 'preferredSeries',
+  'synopsis', 'description', 'isbn',
+  'createdAt', 'updatedAt', 'userId', 'uid', 'ownerId'
+]);
+
+const MAX_BATCH_OPS = 450; // Margem segura abaixo do limite de 500 ops/batch do Firestore
+const MAX_DOC_BYTES = 920_000; // Margem segura abaixo do limite de 1 MiB do Firestore
+
+export function getEstimatedDocBytes(obj) {
+  try {
+    return new Blob([JSON.stringify(obj)]).size;
+  } catch {
+    return JSON.stringify(obj || {}).length;
+  }
+}
+
+function truncateStr(val, maxLen) {
+  return String(val ?? '').trim().slice(0, maxLen);
+}
+
+/**
+ * Remove URLs perigosas (aceita apenas https:, /api/image-proxy ou data:image/ legado).
+ */
+export function isValidCoverValue(value) {
+  if (typeof value !== 'string') return false;
+  const v = value.trim();
+  if (!v) return false;
+  return (
+    v.startsWith('https://') ||
+    v.startsWith('/api/image-proxy?') ||
+    /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,/i.test(v)
+  );
+}
+
+/**
+ * Remove sugestões pendentes (pendingCovers) de edições que já possuem capa oficial fixada (issueCovers).
+ */
+export function sanitizeComicCovers(comic) {
+  if (!comic || typeof comic !== 'object') return comic;
+  const issueCovers = comic.issueCovers || {};
+  const pendingCovers = { ...(comic.pendingCovers || {}) };
+  let removedAny = false;
+
+  Object.keys(issueCovers).forEach((k) => {
+    if (issueCovers[k] && pendingCovers[k]) {
+      delete pendingCovers[k];
+      removedAny = true;
+    }
+  });
+
+  if (!removedAny && comic.pendingCovers !== undefined) return comic;
+  return { ...comic, pendingCovers };
+}
+
+/**
+ * Sanitiza e valida o payload da HQ para respeitar estritamente firestore.rules
+ * SEM perder nem apagar campos legítimos da coleção real do usuário.
+ */
+export function sanitizeComicForFirestore(comic, userId = null) {
+  const clean = sanitizeComicCovers(comic || {});
+  const payload = {};
+
+  Object.entries(clean).forEach(([k, v]) => {
+    if (k === 'id' || v === undefined) return;
+    if (!ALLOWED_COMIC_KEYS.has(k)) return;
+    payload[k] = v;
+  });
+
+  const safeCovers = {};
+  Object.entries(clean.issueCovers || {}).forEach(([k, v]) => {
+    if (isValidCoverValue(v)) safeCovers[k] = v;
+  });
+
+  const safePending = {};
+  Object.entries(clean.pendingCovers || {}).forEach(([k, v]) => {
+    if (v && typeof v === 'object' && (!v.coverUrl || isValidCoverValue(v.coverUrl))) {
+      safePending[k] = v;
+    } else if (isValidCoverValue(v)) {
+      safePending[k] = v;
+    }
+  });
+
+  const result = {
+    ...payload,
+    name: truncateStr(clean.name || 'HQ Sem Título', 200),
+    type: truncateStr(clean.type || 'Mensal', 100),
+    publisher: truncateStr(clean.publisher || 'Outras', 100),
+    startFrom: typeof clean.startFrom === 'number' && !Number.isNaN(clean.startFrom) ? clean.startFrom : 1,
+    showHiddenChunks: Boolean(clean.showHiddenChunks),
+    ownedNumbers: Array.isArray(clean.ownedNumbers) ? clean.ownedNumbers.slice(0, 10000) : [],
+    issueStates: clean.issueStates && typeof clean.issueStates === 'object' ? clean.issueStates : {},
+    issueCovers: safeCovers,
+    pendingCovers: safePending,
+    rejectedCovers: clean.rejectedCovers && typeof clean.rejectedCovers === 'object' ? clean.rejectedCovers : {},
+    searchedIssues: clean.searchedIssues && typeof clean.searchedIssues === 'object' ? clean.searchedIssues : {},
+    issueTitles: clean.issueTitles && typeof clean.issueTitles === 'object' ? clean.issueTitles : {},
+    manualCovers: clean.manualCovers && typeof clean.manualCovers === 'object' ? clean.manualCovers : {},
+    position: typeof clean.position === 'number' && !Number.isNaN(clean.position) ? clean.position : 0,
+    isCompleted: Boolean(clean.isCompleted),
+    completedUntil: clean.completedUntil ?? null,
+    highestOpenedChunk: typeof clean.highestOpenedChunk === 'number' ? clean.highestOpenedChunk : 10,
+    expandedChunks: Array.isArray(clean.expandedChunks) ? clean.expandedChunks.slice(0, 500) : [],
+    startYear: truncateStr(clean.startYear || '', 10),
+    brazilPublisher: truncateStr(clean.brazilPublisher || '', 100),
+    mainHero: truncateStr(clean.mainHero || '', 100),
+    synopsis: truncateStr(clean.synopsis || clean.description || '', 5000),
+    isbn: truncateStr(clean.isbn || '', 30),
+    preferredSeries: clean.preferredSeries && typeof clean.preferredSeries === 'object' ? clean.preferredSeries : null,
+    createdAt: typeof clean.createdAt === 'string' ? clean.createdAt.slice(0, 50) : (clean.createdAt || new Date().toISOString()),
+    updatedAt: new Date().toISOString()
+  };
+
+  if (userId && userId !== 'guest' && !result.userId) {
+    result.userId = userId;
+  }
+  return result;
+}
+
 /**
  * Serviços de Autenticação Firebase
  */
+export async function getAuthHeaders() {
+  try {
+    if (!auth?.currentUser) return {};
+    const token = await auth.currentUser.getIdToken();
+    return token ? { Authorization: `Bearer ${token}` } : {};
+  } catch {
+    return {};
+  }
+}
+
 export async function loginWithEmail(email, password) {
-  if (!auth) throw new Error("Firebase Auth não inicializado");
+  if (!auth) throw new Error('Firebase Auth não inicializado.');
   const cred = await signInWithEmailAndPassword(auth, email, password);
   return cred.user;
 }
 
 export async function registerWithEmail(email, password, displayName) {
-  if (!auth) throw new Error("Firebase Auth não inicializado");
+  if (!auth) throw new Error('Firebase Auth não inicializado.');
   const cred = await createUserWithEmailAndPassword(auth, email, password);
   if (displayName && cred.user) {
     await updateProfile(cred.user, { displayName });
@@ -77,25 +228,20 @@ export async function registerWithEmail(email, password, displayName) {
 }
 
 export async function loginWithGoogle() {
-  if (!auth) throw new Error("Firebase Auth não inicializado");
+  if (!auth) throw new Error('Firebase Auth não inicializado.');
   const cred = await signInWithPopup(auth, googleProvider);
   return cred.user;
 }
 
 export async function loginWithGoogleRedirect() {
-  if (!auth) throw new Error("Firebase Auth não inicializado");
+  if (!auth) throw new Error('Firebase Auth não inicializado.');
   await signInWithRedirect(auth, googleProvider);
 }
 
 export async function checkRedirectResult() {
   if (!auth) return null;
-  try {
-    const cred = await getRedirectResult(auth);
-    return cred?.user || null;
-  } catch (err) {
-    console.warn('Erro ao processar redirect result:', err);
-    throw err;
-  }
+  const cred = await getRedirectResult(auth);
+  return cred?.user || null;
 }
 
 export async function logoutUser() {
@@ -103,9 +249,6 @@ export async function logoutUser() {
   await signOut(auth);
 }
 
-/**
- * Configuração de Persistência de Autenticação (Manter usuário conectado)
- */
 export async function setAuthPersistence(keepLoggedIn = true) {
   if (!auth) return;
   try {
@@ -113,27 +256,26 @@ export async function setAuthPersistence(keepLoggedIn = true) {
     await setPersistence(auth, persistence);
     localStorage.setItem('hq_collections_keep_logged_in', keepLoggedIn ? 'true' : 'false');
   } catch (err) {
-    console.warn('Erro ao configurar persistência de autenticação:', err.message);
+    console.warn('Erro ao configurar persistência:', err?.message);
   }
 }
 
 export function isKeepLoggedIn() {
   try {
     const val = localStorage.getItem('hq_collections_keep_logged_in');
-    if (val === null) return true; // Padrão: manter conectado
-    return val === 'true';
+    return val === null ? true : val === 'true';
   } catch {
     return true;
   }
 }
 
 export async function resetPassword(email) {
-  if (!auth) throw new Error("Firebase Auth não inicializado");
+  if (!auth) throw new Error('Firebase Auth não inicializado.');
   await sendPasswordResetEmail(auth, email);
 }
 
 export async function updateUserProfile(displayName, photoURL) {
-  if (!auth?.currentUser) throw new Error("Nenhum usuário conectado");
+  if (!auth?.currentUser) throw new Error('Nenhum usuário conectado.');
   const data = {};
   if (displayName !== undefined) data.displayName = displayName;
   if (photoURL !== undefined) data.photoURL = photoURL;
@@ -142,7 +284,7 @@ export async function updateUserProfile(displayName, photoURL) {
 }
 
 export async function changeUserPassword(newPassword) {
-  if (!auth?.currentUser) throw new Error("Nenhum usuário conectado");
+  if (!auth?.currentUser) throw new Error('Nenhum usuário conectado.');
   await updatePassword(auth.currentUser, newPassword);
 }
 
@@ -158,26 +300,13 @@ export function getCurrentUser() {
   return auth?.currentUser || null;
 }
 
-/**
- * Utilitários de Resolução de Usuário e Parâmetros (Polimorfismo Retrocompatível)
- * Suporta chamadas tanto com (item) quanto com (userId, item)
- */
 function resolveUserAndData(arg1, arg2) {
   if (arg2 !== undefined) {
-    return {
-      userId: arg1 || auth?.currentUser?.uid || 'guest',
-      data: arg2
-    };
+    return { userId: arg1 || auth?.currentUser?.uid || 'guest', data: arg2 };
   }
-  return {
-    userId: auth?.currentUser?.uid || 'guest',
-    data: arg1
-  };
+  return { userId: auth?.currentUser?.uid || 'guest', data: arg1 };
 }
 
-/**
- * Utilitários de Chave de Armazenamento por Usuário (Isolamento Estrito)
- */
 function getUserStorageKey(userId) {
   const effectiveId = userId || auth?.currentUser?.uid || 'guest';
   const newKey = `hq_collections_${effectiveId}`;
@@ -186,18 +315,12 @@ function getUserStorageKey(userId) {
     if (!localStorage.getItem(newKey) && localStorage.getItem(oldKey)) {
       localStorage.setItem(newKey, localStorage.getItem(oldKey));
     }
-  } catch (e) {}
+  } catch {}
   return newKey;
 }
 
-/**
- * Cache autoritativo em memória por usuário (evita leitura obsoleta se o localStorage atingir a cota de 5MB)
- */
 const memoryComicsByUser = new Map();
 
-/**
- * Notifica a interface sobre erros reais de sincronização com o Firestore para nunca falhar silenciosamente
- */
 function notifySyncError(message, code = 'unknown') {
   try {
     if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
@@ -206,35 +329,6 @@ function notifySyncError(message, code = 'unknown') {
   } catch {}
 }
 
-/**
- * Remove sugestões pendentes (pendingCovers) de edições que já possuem capa oficial fixada (issueCovers)
- */
-export function sanitizeComicCovers(comic) {
-  if (!comic || typeof comic !== 'object') return comic;
-  const issueCovers = comic.issueCovers || {};
-  const pendingCovers = { ...(comic.pendingCovers || {}) };
-  let removedAny = false;
-
-  Object.keys(issueCovers).forEach((k) => {
-    if (issueCovers[k] && pendingCovers[k]) {
-      delete pendingCovers[k];
-      removedAny = true;
-    }
-  });
-
-  if (!removedAny && comic.pendingCovers !== undefined) {
-    return comic;
-  }
-
-  return {
-    ...comic,
-    pendingCovers
-  };
-}
-
-/**
- * Carrega coleções da memória autoritativa ou do armazenamento local (estritamente isoladas por usuário)
- */
 export function loadFromLocalStorage(userId = null) {
   const effectiveId = userId || auth?.currentUser?.uid || 'guest';
   if (memoryComicsByUser.has(effectiveId)) {
@@ -255,9 +349,6 @@ export function loadFromLocalStorage(userId = null) {
   }
 }
 
-/**
- * Salva coleções em memória e no armazenamento local (com fallback leve se exceder cota de 5MB do navegador)
- */
 export function saveToLocalStorage(data, userId = null) {
   const effectiveId = userId || auth?.currentUser?.uid || 'guest';
   const safeList = Array.isArray(data) ? data.map(sanitizeComicCovers) : [];
@@ -266,8 +357,7 @@ export function saveToLocalStorage(data, userId = null) {
   const key = getUserStorageKey(effectiveId);
   try {
     localStorage.setItem(key, JSON.stringify(safeList));
-  } catch (e) {
-    console.warn('⚠️ Cota de LocalStorage excedida, salvando espelho leve:', e?.message);
+  } catch {
     try {
       const lightweight = safeList.map(c => {
         const lightCovers = {};
@@ -283,152 +373,87 @@ export function saveToLocalStorage(data, userId = null) {
   }
 }
 
-/**
- * Assina atualizações em tempo real do Firestore isoladas por usuário
- */
 export function subscribeComics(userId, onUpdate, onStatusChange) {
   const effectiveUser = userId || auth?.currentUser?.uid || 'guest';
 
-  // Se não estiver inicializado ou for visitante, opera no cache local do convidado
   if (!db || !isFirebaseInitialized || !effectiveUser || effectiveUser === 'guest') {
-    onStatusChange?.({ status: 'local', message: 'Armazenamento Local Convidado' });
+    onStatusChange?.({ status: 'local', message: 'Armazenamento Local' });
     onUpdate(loadFromLocalStorage(effectiveUser || 'guest'));
     return () => {};
   }
 
-  // Coleção isolada na subcoleção do usuário: /users/{effectiveUser}/comics
   const colRef = collection(db, 'users', effectiveUser, 'comics');
-
   try {
-    const unsubscribe = onSnapshot(colRef, (snapshot) => {
+    return onSnapshot(colRef, (snapshot) => {
       const remoteComics = [];
       snapshot.forEach(docSnap => {
         remoteComics.push(sanitizeComicCovers({ id: docSnap.id, ...docSnap.data() }));
       });
-
-      // Sincroniza o cache em memória e LocalStorage EXCLUSIVO deste userId
       saveToLocalStorage(remoteComics, effectiveUser);
       onUpdate(remoteComics);
-      onStatusChange?.({ status: 'connected', message: 'Nuvem Conectada (Firestore Sincronizado)' });
+      onStatusChange?.({ status: 'connected', message: 'Nuvem Conectada' });
     }, (error) => {
-      console.warn('⚠️ Firestore listener error:', error.message);
-      onStatusChange?.({ 
-        status: 'local-fallback', 
-        message: 'Modo Offline/Local' 
-      });
+      console.warn('[Firestore] listener error:', error?.message);
+      onStatusChange?.({ status: 'local-fallback', message: 'Modo Offline/Local' });
       onUpdate(loadFromLocalStorage(effectiveUser));
     });
-
-    return unsubscribe;
   } catch (err) {
-    console.warn('⚠️ Exceção ao conectar no Firestore:', err);
-    onStatusChange?.({ status: 'local', message: 'Armazenamento Local Ativo' });
+    console.warn('[Firestore] exceção ao conectar:', err?.message);
+    onStatusChange?.({ status: 'local', message: 'Armazenamento Local' });
     onUpdate(loadFromLocalStorage(effectiveUser));
     return () => {};
   }
 }
 
 /**
- * Monta o payload completo da HQ preservando quaisquer campos extras e todos os metadados
- * (incluindo sinopse, ISBN e capas manuais), filtrando `id` e valores `undefined`.
+ * Salva uma HQ com sanitização estrita e sem apagar metadados em permission-denied.
+ * Quando options.strict === true, relança o erro para a UI não fechar o modal em falha.
  */
-function buildComicPayload(comic) {
-  const extras = {};
-  Object.entries(comic || {}).forEach(([k, v]) => {
-    if (k !== 'id' && v !== undefined) {
-      extras[k] = v;
-    }
-  });
-
-  return {
-    ...extras,
-    name: comic.name,
-    type: comic.type || 'Mensal',
-    publisher: comic.publisher || 'Marvel',
-    startFrom: typeof comic.startFrom === 'number' ? comic.startFrom : 1,
-    showHiddenChunks: Boolean(comic.showHiddenChunks),
-    ownedNumbers: comic.ownedNumbers || [],
-    issueStates: comic.issueStates || {},
-    issueCovers: comic.issueCovers || {},
-    pendingCovers: comic.pendingCovers || {},
-    rejectedCovers: comic.rejectedCovers || {},
-    searchedIssues: comic.searchedIssues || {},
-    issueTitles: comic.issueTitles || {},
-    manualCovers: comic.manualCovers || {},
-    position: typeof comic.position === 'number' ? comic.position : 0,
-    isCompleted: Boolean(comic.isCompleted),
-    completedUntil: comic.completedUntil || null,
-    highestOpenedChunk: comic.highestOpenedChunk || 10,
-    expandedChunks: comic.expandedChunks || [],
-    startYear: comic.startYear || '',
-    brazilPublisher: comic.brazilPublisher || '',
-    mainHero: comic.mainHero || '',
-    synopsis: comic.synopsis || comic.description || '',
-    isbn: comic.isbn || '',
-    preferredSeries: comic.preferredSeries || null,
-    createdAt: comic.createdAt || new Date().toISOString(),
-    updatedAt: new Date().toISOString()
-  };
-}
-
-/**
- * Salva ou atualiza uma HQ tanto no Firestore quanto no LocalStorage do usuário.
- * Suporta polimorfismo: saveComic(comic) ou saveComic(userId, comic).
- */
-export async function saveComic(arg1, arg2) {
+export async function saveComic(arg1, arg2, options = {}) {
   const { userId, data: comic } = resolveUserAndData(arg1, arg2);
   if (!comic || !comic.id) {
-    console.warn('⚠️ saveComic chamado sem HQ válida:', arg1, arg2);
+    if (options.strict) throw new Error('HQ inválida para salvamento.');
     return loadFromLocalStorage(userId);
   }
 
   const normalizedComic = sanitizeComicCovers({
     ...comic,
-    synopsis: comic.synopsis || comic.description || '',
-    isbn: comic.isbn || '',
+    synopsis: truncateStr(comic.synopsis || comic.description || '', 5000),
+    isbn: truncateStr(comic.isbn || '', 30),
     manualCovers: comic.manualCovers || {}
   });
 
-  // 1. Salva em memória autoritativa e LocalStorage imediatamente
+  const fullPayload = sanitizeComicForFirestore(normalizedComic, userId);
+  const estBytes = getEstimatedDocBytes(fullPayload);
+  if (estBytes > MAX_DOC_BYTES) {
+    const msg = `A HQ "${normalizedComic.name}" está muito grande (${Math.round(estBytes / 1024)} KB, limite 1 MB do Firestore). Remova capas coladas antigas ou use URL/Storage.`;
+    notifySyncError(msg, 'resource-exhausted');
+    if (options.strict) throw new Error(msg);
+    return loadFromLocalStorage(userId);
+  }
+
   const current = loadFromLocalStorage(userId);
   const index = current.findIndex(c => c.id === normalizedComic.id);
-  let updated;
-  if (index >= 0) {
-    updated = [...current];
-    updated[index] = normalizedComic;
-  } else {
-    updated = [...current, normalizedComic];
-  }
+  const updated = index >= 0
+    ? current.map((item, i) => (i === index ? normalizedComic : item))
+    : [...current, normalizedComic];
   saveToLocalStorage(updated, userId);
 
-  // 2. Sincroniza com a subcoleção do usuário no Firestore com payload completo para refletir deleções de chaves em mapas
   if (db && isFirebaseInitialized && userId && userId !== 'guest') {
     const docRef = doc(db, 'users', userId, 'comics', normalizedComic.id);
-    const fullPayload = buildComicPayload(normalizedComic);
     try {
       await setDoc(docRef, fullPayload);
     } catch (e) {
       const code = e?.code || 'unknown';
-      console.warn('⚠️ Falha ao sincronizar com o Firestore:', code, e.message);
-
-      if (code === 'permission-denied') {
-        // Fallback legado caso as regras da nuvem ainda restrinjam campos extras: garante que issueCovers não seja perdido
-        const legacyPayload = { ...fullPayload };
-        delete legacyPayload.synopsis;
-        delete legacyPayload.description;
-        delete legacyPayload.isbn;
-        delete legacyPayload.manualCovers;
-        try {
-          await setDoc(docRef, legacyPayload);
-          notifySyncError('Permissão negada para gravar campos novos (sinopse/ISBN). As capas básicas foram salvas, mas atualize as regras do Firestore.', code);
-          return updated;
-        } catch (e2) {
-          notifySyncError(`Permissão negada no Firestore ao salvar "${normalizedComic.name}".`, e2?.code || code);
-        }
-      } else if (code === 'invalid-argument' || code === 'resource-exhausted' || String(e.message).includes('exceeds the maximum allowed size')) {
-        notifySyncError(`A HQ "${normalizedComic.name}" ultrapassou o limite de 1 MB por documento do Firestore (muitas capas coladas em Base64). Use URL direta da imagem ou remova imagens antigas.`, code);
-      } else {
-        notifySyncError(`Falha ao gravar "${normalizedComic.name}" na nuvem (${code}).`, code);
+      const msg = code === 'resource-exhausted' || String(e?.message).includes('maximum allowed size')
+        ? `A HQ "${normalizedComic.name}" ultrapassou o limite de 1 MB do Firestore.`
+        : `Não foi possível salvar "${normalizedComic.name}" na nuvem (${code}).`;
+      console.warn('[Firestore] Erro em saveComic:', code, e?.message);
+      notifySyncError(msg, code);
+      // Reverte estado local em modo estrito para não mentir que salvou
+      if (options.strict) {
+        saveToLocalStorage(current, userId);
+        throw new Error(msg);
       }
     }
   }
@@ -437,9 +462,7 @@ export async function saveComic(arg1, arg2) {
 }
 
 /**
- * Aplica atualização parcial segura em uma HQ sem sobrescrever capas fixadas/manuais na nuvem
- * quando esses campos não fazem parte do patch.
- * Suporta: patchComicFields(comicId, partialFields) ou patchComicFields(userId, comicId, partialFields)
+ * Atualização parcial segura via updateDoc (nunca sobrescreve capas fixadas/manuais não incluídas no patch).
  */
 export async function patchComicFields(arg1, arg2, arg3) {
   let userId;
@@ -462,8 +485,13 @@ export async function patchComicFields(arg1, arg2, arg3) {
 
   const cleanPartial = {};
   Object.entries(partialFields).forEach(([k, v]) => {
-    if (k !== 'id' && v !== undefined) {
-      cleanPartial[k] = v;
+    if (k !== 'id' && v !== undefined && ALLOWED_COMIC_KEYS.has(k)) {
+      if (k === 'synopsis' || k === 'description') cleanPartial[k] = truncateStr(v, 5000);
+      else if (k === 'name') cleanPartial[k] = truncateStr(v, 200);
+      else if (k === 'isbn') cleanPartial[k] = truncateStr(v, 30);
+      else if (k === 'startYear') cleanPartial[k] = truncateStr(v, 10);
+      else if (k === 'brazilPublisher' || k === 'mainHero' || k === 'publisher' || k === 'type') cleanPartial[k] = truncateStr(v, 100);
+      else cleanPartial[k] = v;
     }
   });
 
@@ -473,7 +501,7 @@ export async function patchComicFields(arg1, arg2, arg3) {
 
   const base = current[index];
   const nowIso = new Date().toISOString();
-  const mergedRaw = {
+  const merged = sanitizeComicCovers({
     ...base,
     ...cleanPartial,
     issueCovers: cleanPartial.issueCovers
@@ -483,11 +511,9 @@ export async function patchComicFields(arg1, arg2, arg3) {
       ? { ...(base.manualCovers || {}), ...cleanPartial.manualCovers }
       : (base.manualCovers || {}),
     updatedAt: nowIso
-  };
-  const merged = sanitizeComicCovers(mergedRaw);
+  });
 
-  const updated = [...current];
-  updated[index] = merged;
+  const updated = current.map((item, i) => (i === index ? merged : item));
   saveToLocalStorage(updated, userId);
 
   if (db && isFirebaseInitialized && userId && userId !== 'guest') {
@@ -506,23 +532,11 @@ export async function patchComicFields(arg1, arg2, arg3) {
       const code = e?.code || 'unknown';
       if (code === 'not-found') {
         try {
-          await setDoc(docRef, buildComicPayload(merged));
+          await setDoc(docRef, sanitizeComicForFirestore(merged, userId));
         } catch (err2) {
-          console.warn('⚠️ Falha no fallback setDoc do patch parcial:', err2.message);
           notifySyncError(`Falha ao gravar atualização de "${merged.name}" na nuvem.`, err2?.code || code);
         }
-      } else if (code === 'permission-denied') {
-        const legacyPatch = { ...firestorePatch };
-        delete legacyPatch.synopsis;
-        delete legacyPatch.description;
-        delete legacyPatch.isbn;
-        delete legacyPatch.manualCovers;
-        try {
-          await updateDoc(docRef, legacyPatch);
-        } catch {}
-        notifySyncError('Permissão negada no Firestore ao salvar campo novo (sinopse/ISBN/manualCovers).', code);
       } else {
-        console.warn('⚠️ Falha ao aplicar patch parcial no Firestore:', code, e.message);
         notifySyncError(`Erro ao sincronizar "${merged.name}" com a nuvem (${code}).`, code);
       }
     }
@@ -531,10 +545,6 @@ export async function patchComicFields(arg1, arg2, arg3) {
   return updated;
 }
 
-/**
- * Exclui uma HQ do Firestore e do LocalStorage.
- * Suporta polimorfismo: deleteComic(comicId) ou deleteComic(userId, comicId).
- */
 export async function deleteComic(arg1, arg2) {
   const { userId, data: comicId } = resolveUserAndData(arg1, arg2);
   const current = loadFromLocalStorage(userId);
@@ -543,56 +553,50 @@ export async function deleteComic(arg1, arg2) {
 
   if (db && isFirebaseInitialized && userId && userId !== 'guest') {
     try {
-      const docRef = doc(db, 'users', userId, 'comics', comicId);
-      await deleteDoc(docRef);
+      await deleteDoc(doc(db, 'users', userId, 'comics', comicId));
     } catch (e) {
-      console.warn('⚠️ Falha ao remover do Firestore:', e.message);
+      notifySyncError('Falha ao excluir HQ na nuvem.', e?.code || 'unknown');
     }
   }
-
   return updated;
 }
 
-/**
- * Salva a ordenação personalizada de todas as HQs do usuário.
- * Suporta polimorfismo: saveAllComicsOrder(comicsList) ou saveAllComicsOrder(userId, comicsList).
- */
+async function commitInChunks(operations) {
+  for (let i = 0; i < operations.length; i += MAX_BATCH_OPS) {
+    const slice = operations.slice(i, i + MAX_BATCH_OPS);
+    const batch = writeBatch(db);
+    slice.forEach(op => op(batch));
+    await batch.commit();
+  }
+}
+
 export async function saveAllComicsOrder(arg1, arg2) {
   const { userId, data: comicsList } = resolveUserAndData(arg1, arg2);
   if (!Array.isArray(comicsList)) return [];
-
   saveToLocalStorage(comicsList, userId);
 
   if (db && isFirebaseInitialized && userId && userId !== 'guest') {
     try {
-      const promises = comicsList.map((comic, idx) => {
+      const ops = comicsList.map((comic, idx) => (batch) => {
         const docRef = doc(db, 'users', userId, 'comics', comic.id);
-        return setDoc(docRef, { position: idx }, { merge: true });
+        batch.update(docRef, { position: idx, updatedAt: new Date().toISOString() });
       });
-      await Promise.all(promises);
+      await commitInChunks(ops);
     } catch (e) {
-      console.warn('⚠️ Falha ao salvar ordem no Firestore:', e.message);
+      notifySyncError('Falha ao salvar ordem da coleção na nuvem.', e?.code || 'unknown');
     }
   }
-
   return comicsList;
 }
 
-/**
- * Salva múltiplas HQs de uma vez no LocalStorage e no Firestore.
- * Suporta polimorfismo: saveComicsBatch(comicsToUpdate) ou saveComicsBatch(userId, comicsToUpdate).
- */
 export async function saveComicsBatch(arg1, arg2) {
   const { userId, data: comicsToUpdate } = resolveUserAndData(arg1, arg2);
   if (!Array.isArray(comicsToUpdate)) return [];
 
   const current = loadFromLocalStorage(userId);
   const currentMap = new Map(current.map(c => [c.id, c]));
-
   comicsToUpdate.forEach(comic => {
-    if (comic && comic.id) {
-      currentMap.set(comic.id, comic);
-    }
+    if (comic?.id) currentMap.set(comic.id, sanitizeComicCovers(comic));
   });
 
   const updated = Array.from(currentMap.values());
@@ -600,22 +604,18 @@ export async function saveComicsBatch(arg1, arg2) {
 
   if (db && isFirebaseInitialized && userId && userId !== 'guest') {
     try {
-      const promises = comicsToUpdate.map(comic => {
+      const ops = comicsToUpdate.filter(c => c?.id).map((comic) => (batch) => {
         const docRef = doc(db, 'users', userId, 'comics', comic.id);
-        return setDoc(docRef, buildComicPayload(comic));
+        batch.set(docRef, sanitizeComicForFirestore(comic, userId));
       });
-      await Promise.all(promises);
+      await commitInChunks(ops);
     } catch (e) {
-      console.warn('⚠️ Falha ao salvar lote no Firestore:', e.message);
+      notifySyncError('Falha ao salvar alterações em lote na nuvem.', e?.code || 'unknown');
     }
   }
-
   return updated;
 }
 
-/**
- * Zera permanentemente a coleção do usuário autenticado (Firestore e LocalStorage)
- */
 export async function clearUserCollection(userId = null) {
   const effectiveUser = userId || auth?.currentUser?.uid || 'guest';
   saveToLocalStorage([], effectiveUser);
@@ -625,22 +625,124 @@ export async function clearUserCollection(userId = null) {
       const colRef = collection(db, 'users', effectiveUser, 'comics');
       const snap = await getDocs(colRef);
       if (!snap.empty) {
-        const batch = writeBatch(db);
-        snap.forEach(docSnap => {
-          batch.delete(docSnap.ref);
-        });
-        await batch.commit();
+        const ops = snap.docs.map(docSnap => (batch) => batch.delete(docSnap.ref));
+        await commitInChunks(ops);
       }
     } catch (e) {
-      console.warn('⚠️ Falha ao zerar coleção no Firestore:', e.message);
+      notifySyncError('Falha ao zerar coleção na nuvem.', e?.code || 'unknown');
+      throw e;
     }
   }
-
   return [];
 }
 
 /**
- * Salva e carrega configurações personalizadas do usuário (Cores de Fundo, Temas, etc.)
+ * Upload de capa manual para o Firebase Storage (com fallback seguro caso o bucket não esteja ativado).
+ */
+export async function uploadIssueCoverToStorage(userId, comicId, issueNum, blobOrDataUrl) {
+  if (!storage || !userId || userId === 'guest') {
+    return { uploaded: false, url: null, reason: 'storage-unavailable' };
+  }
+  try {
+    let blob = blobOrDataUrl;
+    if (typeof blobOrDataUrl === 'string' && blobOrDataUrl.startsWith('data:image/')) {
+      const resp = await fetch(blobOrDataUrl);
+      blob = await resp.blob();
+    }
+    if (!(blob instanceof Blob)) return { uploaded: false, url: null, reason: 'invalid-blob' };
+    const safePath = `users/${userId}/covers/${comicId}/${issueNum}.webp`;
+    const fileRef = storageRef(storage, safePath);
+    await uploadBytes(fileRef, blob, {
+      contentType: blob.type || 'image/webp',
+      cacheControl: 'public, max-age=31536000'
+    });
+    const url = await getDownloadURL(fileRef);
+    return { uploaded: true, url };
+  } catch (err) {
+    return { uploaded: false, url: null, reason: err?.code || err?.message || 'upload-failed' };
+  }
+}
+
+/**
+ * Exportação / Portabilidade de Dados (LGPD Art. 18, V).
+ */
+export function exportUserCollection(comics = [], format = 'json') {
+  const dateTag = new Date().toISOString().slice(0, 10);
+  if (format === 'csv') {
+    const headers = [
+      'Nome', 'Tipo', 'Editora', 'Editora BR', 'Herói Principal', 'Ano Inicial',
+      'ISBN', 'Início', 'Edições Tenho', 'Edições Lidas', 'Edições Desejo', 'Encerrada', 'Sinopse'
+    ];
+    const escapeCsv = (val) => {
+      let str = String(val ?? '').replace(/\r?\n/g, ' ');
+      // Mitigação de CSV Formula Injection (Excel / LibreOffice)
+      if (/^[=+\-@\t\r]/.test(str)) {
+        str = `'${str}`;
+      }
+      return `"${str.replace(/"/g, '""')}"`;
+    };
+    const rows = comics.map(c => {
+      const states = c.issueStates || {};
+      const owned = Object.entries(states).filter(([, s]) => s === 'owned' || s === 'read').map(([n]) => n).join('; ');
+      const read = Object.entries(states).filter(([, s]) => s === 'read').map(([n]) => n).join('; ');
+      const wish = Object.entries(states).filter(([, s]) => s === 'wishlist').map(([n]) => n).join('; ');
+      return [
+        c.name, c.type, c.publisher, c.brazilPublisher, c.mainHero, c.startYear,
+        c.isbn, c.startFrom || 1, owned || (c.ownedNumbers || []).join('; '), read, wish,
+        c.isCompleted ? 'Sim' : 'Não', c.synopsis || ''
+      ].map(escapeCsv).join(',');
+    });
+    const csvContent = '\uFEFF' + [headers.map(escapeCsv).join(','), ...rows].join('\r\n');
+    return { filename: `hq-collections-backup-${dateTag}.csv`, mimeType: 'text/csv;charset=utf-8', content: csvContent };
+  }
+
+  const jsonPayload = {
+    exportedAt: new Date().toISOString(),
+    app: 'HQ Collections',
+    version: '2.0.0',
+    totalComics: comics.length,
+    comics
+  };
+  return {
+    filename: `hq-collections-backup-${dateTag}.json`,
+    mimeType: 'application/json;charset=utf-8',
+    content: JSON.stringify(jsonPayload, null, 2)
+  };
+}
+
+/**
+ * Exclusão definitiva de conta e dados pessoais (LGPD Art. 18, VI).
+ */
+export async function deleteUserAccountCompletely(user = auth?.currentUser) {
+  if (!user) throw new Error('Nenhum usuário conectado.');
+  const uid = user.uid;
+
+  if (db && isFirebaseInitialized) {
+    const comicsSnap = await getDocs(collection(db, 'users', uid, 'comics'));
+    const settingsSnap = await getDocs(collection(db, 'users', uid, 'settings'));
+    const ops = [
+      ...comicsSnap.docs.map(d => (batch) => batch.delete(d.ref)),
+      ...settingsSnap.docs.map(d => (batch) => batch.delete(d.ref))
+    ];
+    if (ops.length > 0) await commitInChunks(ops);
+    await deleteDoc(doc(db, 'users', uid)).catch(() => {});
+  }
+
+  memoryComicsByUser.delete(uid);
+  try {
+    localStorage.removeItem(`hq_collections_${uid}`);
+    localStorage.removeItem(`hq_tracker_collections_${uid}`);
+    localStorage.removeItem(`hq_collections_settings_${uid}`);
+    localStorage.removeItem(`hq_tracker_settings_${uid}`);
+    localStorage.removeItem('hq_collections_remembered_email');
+    localStorage.removeItem('hq_tracker_remembered_email');
+  } catch {}
+
+  await deleteUser(user);
+}
+
+/**
+ * Carregamento síncrono de configurações (localStorage) + sincronização assíncrona do Firestore.
  */
 export function loadUserSettings(userId = null) {
   try {
@@ -658,22 +760,42 @@ export function loadUserSettings(userId = null) {
   }
 }
 
-export async function saveUserSettings(userId, settings) {
+export async function loadUserSettingsAsync(userId = null) {
+  const local = loadUserSettings(userId);
+  if (!db || !isFirebaseInitialized || !userId || userId === 'guest') return local;
   try {
-    const effectiveUser = userId || 'default';
-    localStorage.setItem(`hq_collections_settings_${effectiveUser}`, JSON.stringify(settings));
-    if (db && isFirebaseInitialized && userId) {
-      const docRef = doc(db, 'users', userId, 'settings', 'preferences');
-      await setDoc(docRef, {
-        ...settings,
-        updatedAt: new Date().toISOString()
-      }, { merge: true });
+    const snap = await getDoc(doc(db, 'users', userId, 'settings', 'preferences'));
+    if (snap.exists()) {
+      const merged = { ...(local || {}), ...snap.data() };
+      localStorage.setItem(`hq_collections_settings_${userId}`, JSON.stringify(merged));
+      return merged;
     }
   } catch (e) {
-    console.warn('⚠️ Falha ao salvar configurações do usuário:', e.message);
+    console.warn('[Firestore] Falha ao carregar preferências remotas:', e?.message);
+  }
+  return local;
+}
+
+export async function saveUserSettings(userId, settings) {
+  const effectiveUser = userId || 'default';
+  try {
+    localStorage.setItem(`hq_collections_settings_${effectiveUser}`, JSON.stringify(settings));
+  } catch {}
+  if (db && isFirebaseInitialized && userId && userId !== 'guest') {
+    try {
+      const allowed = {};
+      ['theme', 'viewModeBg', 'editModeBg', 'coversModeBg', 'fullCoversModeBg', 'density', 'hapticFeedback'].forEach(k => {
+        if (settings?.[k] !== undefined) allowed[k] = settings[k];
+      });
+      await setDoc(doc(db, 'users', userId, 'settings', 'preferences'), {
+        ...allowed,
+        userId,
+        updatedAt: new Date().toISOString()
+      }, { merge: true });
+    } catch (e) {
+      notifySyncError('Falha ao salvar preferências na nuvem.', e?.code || 'unknown');
+    }
   }
 }
 
-export { db, auth };
-
-
+export { db, auth, storage };

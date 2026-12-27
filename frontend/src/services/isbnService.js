@@ -1,380 +1,284 @@
 /**
- * Serviço de Busca e Normalização por ISBN
- * Consulta BrasilAPI, Google Books API e Open Library para obter metadados de HQs
+ * Serviço de Consulta e Parsing de ISBN-10, ISBN-13 e ISSN-977 (Revistas/Gibis de Banca BR)
+ * - Valida checksums reais de ISBN-10 e ISBN-13
+ * - Reconhece códigos ISSN-977 com add-on de 2 ou 5 dígitos (extraindo número da edição!)
+ * - Executa consultas paralelas com AbortController (timeout 6s)
+ * - Preserva subtítulos de Graphic Novels ("Batman: A Piada Mortal") evitando colisão com mensais
+ * - Corrige extração de ano da Open Library ("May 15, 2022" -> "2022", nunca "1520")
  */
 
-export function cleanISBN(isbn = '') {
-  return String(isbn).replace(/[^0-9X]/gi, '').trim();
+import { inferBrazilPublisher, inferComicType, inferMainHero, inferPublisher } from '../utils/comicTaxonomy.js';
+import { getAuthHeaders } from '../firebase.js';
+
+export function cleanISBN(raw) {
+  return String(raw || '').replace(/[^0-9X]/gi, '').toUpperCase().trim();
+}
+
+export function isValidISBN10(code) {
+  if (!/^\d{9}[\dX]$/.test(code)) return false;
+  let sum = 0;
+  for (let i = 0; i < 10; i++) {
+    const val = code[i] === 'X' ? 10 : parseInt(code[i], 10);
+    sum += val * (10 - i);
+  }
+  return sum % 11 === 0;
+}
+
+export function isValidISBN13(code) {
+  if (!/^\d{13}$/.test(code)) return false;
+  let sum = 0;
+  for (let i = 0; i < 12; i++) {
+    sum += parseInt(code[i], 10) * (i % 2 === 0 ? 1 : 3);
+  }
+  const check = (10 - (sum % 10)) % 10;
+  return check === parseInt(code[12], 10);
 }
 
 /**
- * Tenta inferir o Herói ou Grupo Principal a partir do título e descrição
+ * Analisa código digitado ou lido pelo scanner de código de barras.
+ * Suporta: ISBN-10, ISBN-13 (978/979) e ISSN-977 (13 dígitos + add-on opcional de 2 ou 5 dígitos).
  */
-export function inferMainHero(text = '') {
-  const t = text.toLowerCase();
-  
-  const heroesMap = [
-    { name: 'Homem-Aranha', match: ['homem-aranha', 'homem aranha', 'spider-man', 'spiderman', 'peter parker', 'miles morales'] },
-    { name: 'Batman', match: ['batman', 'cavaleiro das trevas', 'dark knight', 'bruce wayne', 'gotham'] },
-    { name: 'Superman', match: ['superman', 'super-homem', 'super homem', 'clark kent', 'homem de aço', 'man of steel'] },
-    { name: 'X-Men', match: ['x-men', 'x men', 'mutantes', 'wolverine', 'ciclope', 'magneto', 'xavier'] },
-    { name: 'Vingadores', match: ['vingadores', 'avengers', 'capitão américa', 'captain america', 'homem de ferro', 'iron man', 'thor', 'hulk'] },
-    { name: 'Demolidor', match: ['demolidor', 'daredevil', 'matt murdock'] },
-    { name: 'Mulher-Maravilha', match: ['mulher-maravilha', 'mulher maravilha', 'wonder woman', 'diana prince'] },
-    { name: 'Flash', match: ['flash', 'barry allen', 'wally west'] },
-    { name: 'Lanterna Verde', match: ['lanterna verde', 'green lantern', 'hal jordan'] },
-    { name: 'Liga da Justiça', match: ['liga da justiça', 'justice league'] },
-    { name: 'Deadpool', match: ['deadpool', 'wade wilson'] },
-    { name: 'Quarteto Fantástico', match: ['quarteto fantástico', 'fantastic four'] },
-    { name: 'Sandman', match: ['sandman', 'morfeu', 'neil gaiman'] },
-    { name: 'Turma da Mônica', match: ['turma da mônica', 'monica', 'cebolinha', 'cascão', 'magali'] },
-    { name: 'Spawn', match: ['spawn', 'al simmons'] },
-    { name: 'Coringa', match: ['coringa', 'joker'] }
-  ];
+export function parseBarcodeCode(raw) {
+  const cleaned = cleanISBN(raw);
+  if (!cleaned) {
+    return { valid: false, codeType: 'empty', error: 'Digite ou escaneie um código ISBN/ISSN válido.' };
+  }
 
-  for (const item of heroesMap) {
-    if (item.match.some(m => t.includes(m))) {
-      return item.name;
+  // Revistas e gibis mensais de banca no Brasil usam EAN-13 com prefixo 977 (+ add-on 2 ou 5 dígitos)
+  if (cleaned.startsWith('977') && (cleaned.length === 13 || cleaned.length === 15 || cleaned.length === 18)) {
+    const baseCode = cleaned.slice(0, 13);
+    let issueFromAddon = null;
+    if (cleaned.length === 15) {
+      const addon = parseInt(cleaned.slice(13, 15), 10);
+      if (!Number.isNaN(addon) && addon > 0) issueFromAddon = addon;
+    } else if (cleaned.length === 18) {
+      // Add-on de 5 dígitos em revistas costuma carregar o número da edição nos últimos 2 ou 3 dígitos
+      const tail2 = parseInt(cleaned.slice(16, 18), 10);
+      if (!Number.isNaN(tail2) && tail2 > 0) issueFromAddon = tail2;
     }
+    return {
+      valid: true,
+      codeType: 'ISSN-977',
+      baseCode,
+      rawCode: cleaned,
+      issueFromAddon,
+      isPeriodic: true
+    };
   }
 
-  return '';
-}
-
-/**
- * Tenta inferir a Editora Original (Crossover / Marvel / DC / Vertigo / Outras)
- */
-export function inferPublisher(text = '') {
-  const t = text.toLowerCase();
-  const hasMarvel = /\b(marvel|stan lee|spider-man|homem-aranha|avengers|vingadores|x-men|wolverine|deadpool|demolidor|daredevil|hulk|thor)\b/.test(t);
-  const hasDC = /\b(dc comics|dc\b|batman|superman|mulher-maravilha|wonder woman|liga da justi[çc]a|justice league|flash|gotham|coringa|joker)\b/.test(t);
-  const hasOtherUniverse = /\b(spawn|tartarugas ninja|teenage mutant ninja|hellboy|aliens|predador|predator|transformers|sonic)\b/.test(t);
-
-  if (t.includes('crossover') || (hasMarvel && hasDC) || (hasDC && hasOtherUniverse) || (hasMarvel && hasOtherUniverse)) {
-    return 'Crossover';
-  }
-  if (t.includes('vertigo') || t.includes('sandman') || t.includes('hellblazer') || t.includes('preacher')) {
-    return 'Vertigo';
-  }
-  if (hasMarvel) {
-    return 'Marvel';
-  }
-  if (hasDC) {
-    return 'DC';
-  }
-  return 'Outras';
-}
-
-/**
- * Tenta extrair o número do fascículo/volume do título
- */
-export function extractIssueNumber(text = '') {
-  if (!text) return 1;
-  
-  // Padrões como: #5, Vol. 3, Volume 3, Edição 12, Nº 4, N° 4
-  const patterns = [
-    /(?:vol(?:ume)?\.?|v\.)\s*(\d+)/i,
-    /#\s*(\d+)/,
-    /(?:edição|edicao|ed\.)\s*(\d+)/i,
-    /(?:n[º°o]\.?)\s*(\d+)/i,
-    /(?:fascículo|parte)\s*(\d+)/i
-  ];
-
-  for (const regex of patterns) {
-    const match = text.match(regex);
-    if (match && match[1]) {
-      const num = parseInt(match[1], 10);
-      if (!isNaN(num) && num > 0) return num;
+  if (cleaned.length === 13 && (cleaned.startsWith('978') || cleaned.startsWith('979'))) {
+    if (!isValidISBN13(cleaned)) {
+      return { valid: false, codeType: 'ISBN-13', error: 'Dígito verificador do ISBN-13 inválido. Confira os números digitados.' };
     }
+    return { valid: true, codeType: 'ISBN-13', baseCode: cleaned, rawCode: cleaned, issueFromAddon: null, isPeriodic: false };
   }
 
-  return 1;
-}
-
-/**
- * Consulta APIs públicas de livros/HQs com o ISBN
- */
-export async function searchComicByISBN(rawIsbn) {
-  const clean = cleanISBN(rawIsbn);
-  if (!clean || (clean.length !== 10 && clean.length !== 13)) {
-    throw new Error('Informe um ISBN válido com 10 ou 13 dígitos.');
-  }
-
-  let result = null;
-
-  // 1. Tentar BrasilAPI (ótimo para lançamentos nacionais da Panini, Abril, etc.)
-  try {
-    const res = await fetch(`https://brasilapi.com.br/api/isbn/v1/${clean}`, {
-      headers: { 'Accept': 'application/json' }
-    });
-    if (res.ok) {
-      const data = await res.json();
-      if (data && data.title) {
-        result = {
-          title: data.title,
-          subtitle: data.subtitle || '',
-          publisherBrazil: data.publisher || '',
-          year: data.year ? String(data.year) : '',
-          synopsis: data.synopsis || '',
-          authors: data.authors || [],
-          coverUrl: null
-        };
-      }
+  if (cleaned.length === 10) {
+    if (!isValidISBN10(cleaned)) {
+      return { valid: false, codeType: 'ISBN-10', error: 'Dígito verificador do ISBN-10 inválido. Confira os números digitados.' };
     }
-  } catch (err) {
-    console.warn('Erro ao consultar BrasilAPI:', err.message);
+    return { valid: true, codeType: 'ISBN-10', baseCode: cleaned, rawCode: cleaned, issueFromAddon: null, isPeriodic: false };
   }
 
-  // 2. Tentar Google Books API (caso BrasilAPI falhe ou para obter capa e dados adicionais)
-  try {
-    const res = await fetch(`https://www.googleapis.com/books/v1/volumes?q=isbn:${clean}`);
-    if (res.ok) {
-      const data = await res.json();
-      if (data.totalItems > 0 && data.items?.[0]?.volumeInfo) {
-        const info = data.items[0].volumeInfo;
-        const gYear = info.publishedDate ? info.publishedDate.substring(0, 4) : '';
-        const gCover = info.imageLinks?.thumbnail || info.imageLinks?.smallThumbnail || null;
-
-        if (!result) {
-          result = {
-            title: info.title || '',
-            subtitle: info.subtitle || '',
-            publisherBrazil: info.publisher || '',
-            year: gYear,
-            synopsis: info.description || '',
-            authors: info.authors || [],
-            coverUrl: gCover ? gCover.replace('http://', 'https://') : null
-          };
-        } else {
-          // Enriquece com capa, ano e sinopse caso BrasilAPI não tenha retornado
-          if (!result.coverUrl && gCover) {
-            result.coverUrl = gCover.replace('http://', 'https://');
-          }
-          if (!result.year && gYear) {
-            result.year = gYear;
-          }
-          if ((!result.synopsis || result.synopsis.trim().length < 15) && info.description) {
-            result.synopsis = info.description.replace(/<[^>]*>/g, '').trim();
-          }
-          if (!result.publisherBrazil && info.publisher) {
-            result.publisherBrazil = info.publisher;
-          }
-        }
-      }
-    }
-  } catch (err) {
-    console.warn('Erro ao consultar Google Books API:', err.message);
-  }
-
-  // 3. Tentar Open Library API se não encontrou nada OU para complementar sinopse/capa ainda vazias
-  if (!result || !result.synopsis || !result.coverUrl) {
-    try {
-      const res = await fetch(`https://openlibrary.org/api/books?bibkeys=ISBN:${clean}&format=json&jscmd=data`);
-      if (res.ok) {
-        const data = await res.json();
-        const book = data[`ISBN:${clean}`];
-        if (book && book.title) {
-          const olSynopsis = typeof book.notes === 'string'
-            ? book.notes
-            : (book.excerpts?.[0]?.text || '');
-          const olCover = book.cover?.large || book.cover?.medium || null;
-          if (!result) {
-            result = {
-              title: book.title,
-              subtitle: book.subtitle || '',
-              publisherBrazil: book.publishers?.[0]?.name || '',
-              year: book.publish_date ? book.publish_date.replace(/[^0-9]/g, '').substring(0, 4) : '',
-              synopsis: olSynopsis,
-              authors: (book.authors || []).map(a => a.name),
-              coverUrl: olCover
-            };
-          } else {
-            if (!result.synopsis && olSynopsis) result.synopsis = olSynopsis;
-            if (!result.coverUrl && olCover) result.coverUrl = olCover;
-          }
-        }
-      }
-    } catch (err) {
-      console.warn('Erro ao consultar Open Library:', err.message);
-    }
-  }
-
-  if (!result || !result.title) {
-    throw new Error(`Nenhuma HQ encontrada para o ISBN ${clean}. Verifique o número ou preencha manualmente.`);
-  }
-
-  // Normalização final dos dados
-  const fullText = `${result.title} ${result.subtitle} ${result.synopsis} ${(result.authors || []).join(' ')}`;
-  const mainHero = inferMainHero(fullText);
-  const publisher = inferPublisher(fullText);
-  const issueNum = extractIssueNumber(`${result.title} ${result.subtitle}`);
-
-  // Se o título incluir subtítulo ou volume, limpa o nome principal da HQ
-  let cleanName = result.title;
-  // Ex: "Batman - Volume 3: Morte da Família" -> "Batman" ou título amigável
-  if (cleanName.includes(':')) {
-    const parts = cleanName.split(':');
-    cleanName = parts[0].trim();
-  } else if (cleanName.includes(' - ')) {
-    const parts = cleanName.split(' - ');
-    cleanName = parts[0].trim();
+  if (cleaned.length === 13 && cleaned.startsWith('789')) {
+    return {
+      valid: false,
+      codeType: 'EAN-789',
+      error: 'Este código (789...) é um código comercial de banca/varejo, não um ISBN de livro/HQ. Cadastre pelo título da HQ.'
+    };
   }
 
   return {
-    isbn: clean,
-    name: cleanName || result.title,
-    fullTitle: result.title,
-    subtitle: result.subtitle,
-    publisher: publisher,
-    brazilPublisher: result.publisherBrazil || '',
-    startYear: result.year || '',
-    mainHero: mainHero || '',
-    issueNum: issueNum,
-    coverUrl: result.coverUrl,
-    synopsis: result.synopsis
+    valid: false,
+    codeType: 'unknown',
+    error: 'Código inválido. Use um ISBN-10, ISBN-13 (978/979) ou ISSN-977 de revista/gibi.'
   };
 }
 
-/**
- * Busca sinopse e resumo introdutório estrito na Wikipédia PT-BR (fallback offline apenas)
- */
-async function fetchWikipediaSummaryPT(cleanTitle) {
-  const norm = (s = '') => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
-  const stopWords = new Set(['the', 'hq', 'revista', 'livro', 'de', 'da', 'do', 'a', 'o', 'e', 'em']);
-  const sigWords = norm(cleanTitle).split(/[^a-z0-9]+/).filter(w => w.length >= 3 && !stopWords.has(w));
+export function extractYear(raw) {
+  const m = String(raw || '').match(/\b(19[3-9]\d|20[0-3]\d)\b/);
+  return m ? m[0] : '';
+}
 
-  const variants = [
-    { slug: `${cleanTitle} (quadrinhos)`, strict: false },
-    { slug: `${cleanTitle} (banda desenhada)`, strict: false },
-    { slug: cleanTitle, strict: true }
+/**
+ * Extrai o número da edição preservando subtítulos de encadernados/graphic novels.
+ * Ex.:
+ *  - "Wolverine (2025) Vol. 16" -> { baseTitle: "Wolverine", issueNumber: 16 }
+ *  - "Batman: A Piada Mortal"   -> { baseTitle: "Batman: A Piada Mortal", issueNumber: 1 }
+ *  - "Naruto Gold 05"           -> { baseTitle: "Naruto Gold", issueNumber: 5 }
+ *  - "Berserk - Tomo 3"         -> { baseTitle: "Berserk", issueNumber: 3 }
+ */
+export function extractIssueNumber(rawTitle = '') {
+  const original = String(rawTitle || '').trim();
+  if (!original) return { baseTitle: '', issueNumber: 1, hasExplicitIssue: false };
+
+  // Remove ano entre parênteses como "(2025)" apenas para análise de número
+  const withoutYears = original.replace(/\(\s*(?:19|20)\d{2}\s*\)/g, '').replace(/\s+/g, ' ').trim();
+
+  const patterns = [
+    /^(.*?)\s*[-–—:,]?\s*(?:#|n[º°o\.]?\s*|ed(?:i[çc][ãa]o|\.)?\s*|vol(?:ume|\.)?\s*|tomo\s+|livro\s+|parte\s+)0*(\d{1,4})(?:\b|$)/i,
+    /^(.*?)\s+0*(\d{1,3})$/
   ];
 
-  for (const v of variants) {
-    try {
-      const controller = new AbortController();
-      const tid = setTimeout(() => controller.abort(), 2500);
-      const restUrl = `https://pt.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(v.slug.replace(/\s+/g, '_'))}`;
-      const res = await fetch(restUrl, { signal: controller.signal });
-      clearTimeout(tid);
-      if (!res.ok) continue;
-      const data = await res.json();
-      if ((data?.type || '').toLowerCase() === 'disambiguation') continue;
-      const pageTitle = norm(data?.title || '');
-      const extract = (data?.extract || '').trim();
-      if (extract.length < 35) continue;
-
-      if (v.strict && sigWords.length > 0 && !sigWords.some(w => pageTitle.includes(w))) {
-        continue;
+  for (const regex of patterns) {
+    const m = withoutYears.match(regex);
+    if (m && m[1] && m[2]) {
+      const candidateTitle = m[1].replace(/[-–—:,]+$/, '').trim();
+      const candidateNum = parseInt(m[2], 10);
+      if (candidateTitle.length >= 2 && !Number.isNaN(candidateNum) && candidateNum >= 1 && candidateNum <= 9999) {
+        return { baseTitle: candidateTitle, issueNumber: candidateNum, hasExplicitIssue: true };
       }
-      if (v.strict && !/(quadrinhos|banda desenhada|hq|revista|marvel|dc comics|graphic novel|editora)/i.test(extract)) {
-        continue;
-      }
-      return extract.slice(0, 750);
-    } catch {}
+    }
   }
-  return '';
+
+  return { baseTitle: original, issueNumber: 1, hasExplicitIssue: false };
+}
+
+async function fetchJsonWithTimeout(url, options = {}, timeoutMs = 6000) {
+  const controller = new AbortController();
+  const tid = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { ...options, signal: controller.signal });
+    clearTimeout(tid);
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    clearTimeout(tid);
+    return null;
+  }
 }
 
 /**
- * Busca online informações complementares de uma HQ (Sinopse, Ano, Editora BR, Herói) a partir do título.
- * Prioriza o endpoint serverless /api/enrich-comic (Guia dos Quadrinhos + Web PT-BR + Wikipédia + BrasilAPI)
- * e preenche ESTRITAMENTE apenas os campos que ainda estejam vazios em existingData.
+ * Busca completa e paralela de metadados por código de barras (ISBN-10, ISBN-13 ou ISSN-977).
  */
-export async function fetchComicMetadataOnline(title = '', existingData = {}) {
-  const cleanTitle = String(title).trim();
-  if (!cleanTitle) return null;
+export async function searchComicByISBN(rawCode) {
+  const parsed = parseBarcodeCode(rawCode);
+  if (!parsed.valid) {
+    return { found: false, codeType: parsed.codeType, error: parsed.error };
+  }
 
-  const initialSynopsis = (existingData.synopsis || existingData.description || '').trim();
-  const enriched = {
-    startYear: (existingData.startYear || '').trim(),
-    brazilPublisher: (existingData.brazilPublisher || '').trim(),
-    publisher: existingData.publisher || '',
-    mainHero: (existingData.mainHero || '').trim(),
-    synopsis: initialSynopsis,
-    coverUrl: existingData.coverUrl || null,
-    filledFields: [],
-    sources: {}
+  // Revistas periódicas brasileiras (ISSN-977): não existem em APIs de livros (CBL/Google Books/OpenLibrary)
+  if (parsed.isPeriodic) {
+    return {
+      found: false,
+      codeType: 'ISSN-977',
+      isPeriodic: true,
+      isbn: parsed.baseCode,
+      issueNumber: parsed.issueFromAddon || 1,
+      error: parsed.issueFromAddon
+        ? `Código ISSN-977 de revista/gibi mensal detectado (possível edição #${String(parsed.issueFromAddon).padStart(2, '0')}). Bases de livros não indexam revistas de banca — informe o título para buscar a capa automaticamente!`
+        : 'Código ISSN-977 de revista/gibi mensal detectado. Bases de livros (BrasilAPI/Google Books) não indexam gibis de banca — informe o título abaixo para buscar a capa.'
+    };
+  }
+
+  const code = parsed.baseCode;
+  const authHeaders = await getAuthHeaders().catch(() => ({}));
+
+  // 1. Consulta em paralelo: /api/enrich-comic (usa GOOGLE_BOOKS_API_KEY + Mercado Livre + BrasilAPI + OpenLibrary)
+  //    + fallback direto no cliente para BrasilAPI e OpenLibrary caso /api esteja indisponível.
+  const [apiRes, brDirectRes, olDirectRes] = await Promise.allSettled([
+    fetchJsonWithTimeout(`/api/enrich-comic?isbn=${encodeURIComponent(code)}`, { headers: authHeaders }, 6500),
+    fetchJsonWithTimeout(`https://brasilapi.com.br/api/isbn/v1/${encodeURIComponent(code)}`, {}, 5000),
+    fetchJsonWithTimeout(`https://openlibrary.org/api/books?bibkeys=ISBN:${encodeURIComponent(code)}&format=json&jscmd=data`, {}, 5000)
+  ]);
+
+  let title = '';
+  let synopsis = '';
+  let startYear = '';
+  let rawBrazilPub = '';
+  let coverUrl = '';
+  let source = '';
+
+  const apiData = apiRes.status === 'fulfilled' ? apiRes.value : null;
+  if (apiData?.found && apiData.fields) {
+    title = apiData.fields.title || '';
+    synopsis = apiData.fields.synopsis || '';
+    startYear = apiData.fields.startYear || '';
+    rawBrazilPub = apiData.fields.brazilPublisher || '';
+    coverUrl = apiData.fields.coverUrl || '';
+    source = apiData.sources?.title || apiData.sources?.synopsis || 'Catálogo API';
+  }
+
+  const brData = brDirectRes.status === 'fulfilled' ? brDirectRes.value : null;
+  if (brData) {
+    if (!title) title = [brData.title, brData.subtitle].filter(Boolean).join(': ').trim();
+    if (!synopsis && brData.synopsis) synopsis = String(brData.synopsis).trim();
+    if (!startYear && brData.year) startYear = extractYear(brData.year);
+    if (!rawBrazilPub && brData.publisher) rawBrazilPub = String(brData.publisher).trim();
+    if (!coverUrl && brData.cover_url && String(brData.cover_url).startsWith('https://')) {
+      coverUrl = brData.cover_url;
+    }
+    if (!source) source = 'BrasilAPI (CBL)';
+  }
+
+  const olRaw = olDirectRes.status === 'fulfilled' ? olDirectRes.value : null;
+  const olBook = olRaw?.[`ISBN:${code}`];
+  if (olBook) {
+    if (!title) title = [olBook.title, olBook.subtitle].filter(Boolean).join(': ').trim();
+    if (!synopsis && olBook.excerpts?.[0]?.text) synopsis = String(olBook.excerpts[0].text).trim();
+    if (!startYear && olBook.publish_date) startYear = extractYear(olBook.publish_date);
+    if (!rawBrazilPub && olBook.publishers?.[0]?.name) rawBrazilPub = olBook.publishers[0].name;
+    if (!coverUrl) {
+      const olCover = olBook.cover?.large || olBook.cover?.medium || '';
+      if (olCover && olCover.startsWith('https://')) coverUrl = olCover;
+    }
+    if (!source) source = 'Open Library';
+  }
+
+  if (!title) {
+    return {
+      found: false,
+      codeType: parsed.codeType,
+      isbn: code,
+      error: 'ISBN não encontrado nas bases BrasilAPI, Google Books e Open Library. Você pode cadastrar pelo título manualmente.'
+    };
+  }
+
+  const { baseTitle, issueNumber } = extractIssueNumber(title);
+  const brazilPublisher = inferBrazilPublisher(rawBrazilPub);
+  const publisher = inferPublisher(brazilPublisher || rawBrazilPub, title, synopsis);
+  const mainHero = inferMainHero(`${title} ${synopsis}`);
+  const type = inferComicType(title, publisher);
+
+  return {
+    found: true,
+    codeType: parsed.codeType,
+    isbn: code,
+    title: baseTitle || title,
+    fullTitle: title,
+    issueNumber,
+    startYear,
+    brazilPublisher,
+    publisher,
+    mainHero,
+    synopsis: synopsis.slice(0, 4500),
+    coverUrl: coverUrl && coverUrl.startsWith('https://') ? coverUrl : '',
+    type,
+    source: source || 'ISBN Lookup'
   };
-
-  // Se já tiver todos os campos principais preenchidos, não precisa buscar
-  if (enriched.startYear && enriched.brazilPublisher && enriched.mainHero && enriched.synopsis) {
-    return enriched;
-  }
-
-  // 1. Tentar endpoint brasileiro /api/enrich-comic
-  try {
-    const controller = new AbortController();
-    const tid = setTimeout(() => controller.abort(), 6500);
-    const url = `/api/enrich-comic?title=${encodeURIComponent(cleanTitle)}&publisher=${encodeURIComponent(enriched.publisher)}&isbn=${encodeURIComponent(existingData.isbn || '')}&startYear=${encodeURIComponent(enriched.startYear)}&brazilPub=${encodeURIComponent(enriched.brazilPublisher)}&mainHero=${encodeURIComponent(enriched.mainHero)}&synopsis=${encodeURIComponent(enriched.synopsis)}`;
-    const resp = await fetch(url, { signal: controller.signal });
-    clearTimeout(tid);
-
-    if (resp.ok) {
-      const data = await resp.json();
-      if (data && data.fields) {
-        const f = data.fields;
-        const s = data.sources || {};
-        if (!enriched.synopsis && f.synopsis) {
-          enriched.synopsis = f.synopsis;
-          enriched.filledFields.push('synopsis');
-          enriched.sources.synopsis = s.synopsis || 'Web PT-BR';
-        }
-        if (!enriched.startYear && f.startYear) {
-          enriched.startYear = f.startYear;
-          enriched.filledFields.push('startYear');
-          enriched.sources.startYear = s.startYear || 'Web PT-BR';
-        }
-        if (!enriched.brazilPublisher && f.brazilPublisher) {
-          enriched.brazilPublisher = f.brazilPublisher;
-          enriched.filledFields.push('brazilPublisher');
-          enriched.sources.brazilPublisher = s.brazilPublisher || 'Web PT-BR';
-        }
-        if (!enriched.mainHero && f.mainHero) {
-          enriched.mainHero = f.mainHero;
-          enriched.filledFields.push('mainHero');
-          enriched.sources.mainHero = s.mainHero || 'Web PT-BR';
-        }
-        if ((!enriched.publisher || enriched.publisher === 'Outras') && f.publisher) {
-          enriched.publisher = f.publisher;
-          enriched.filledFields.push('publisher');
-          enriched.sources.publisher = s.publisher || 'Catálogo HQ';
-        }
-        enriched.filledFields = Array.from(new Set(enriched.filledFields));
-        return enriched;
-      }
-    }
-  } catch {
-    // Segue para fallback local no cliente
-  }
-
-  // 2. Fallback estrito no cliente caso o endpoint serverless não esteja disponível
-  const wikiSynopsis = !enriched.synopsis ? await fetchWikipediaSummaryPT(cleanTitle) : '';
-  if (!enriched.synopsis && wikiSynopsis) {
-    enriched.synopsis = wikiSynopsis;
-    enriched.filledFields.push('synopsis');
-    enriched.sources.synopsis = 'Wikipédia PT-BR';
-  }
-
-  if (!enriched.mainHero) {
-    const heroFromTitle = inferMainHero(`${cleanTitle} ${wikiSynopsis}`);
-    if (heroFromTitle) {
-      enriched.mainHero = heroFromTitle;
-      enriched.filledFields.push('mainHero');
-      enriched.sources.mainHero = 'Análise Local';
-    }
-  }
-
-  if (!enriched.publisher || enriched.publisher === 'Outras') {
-    const pub = inferPublisher(`${cleanTitle} ${wikiSynopsis}`);
-    if (pub && pub !== 'Outras') {
-      enriched.publisher = pub;
-      enriched.filledFields.push('publisher');
-      enriched.sources.publisher = 'Análise Local';
-    }
-  }
-
-  enriched.filledFields = Array.from(new Set(enriched.filledFields));
-  return enriched;
 }
 
+/**
+ * Busca rápida de metadados online pelo título (usada no cadastro rápido e Completar Faltantes).
+ */
+export async function fetchComicMetadataOnline(title, publisher = '', options = {}) {
+  const cleanTitle = String(title || '').trim();
+  if (!cleanTitle) return { found: false, fields: {}, sources: {} };
 
+  const authHeaders = await getAuthHeaders().catch(() => ({}));
+  const params = new URLSearchParams({
+    title: cleanTitle,
+    publisher: publisher || '',
+    isbn: options.isbn || '',
+    startYear: options.startYear || '',
+    brazilPub: options.brazilPublisher || '',
+    mainHero: options.mainHero || '',
+    synopsis: options.synopsis || ''
+  });
+
+  const data = await fetchJsonWithTimeout(`/api/enrich-comic?${params.toString()}`, { headers: authHeaders }, 7000);
+  if (data?.found) {
+    return data;
+  }
+  return { found: false, fields: {}, sources: {} };
+}

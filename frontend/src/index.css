@@ -2,26 +2,150 @@
 @tailwind components;
 @tailwind utilities;
 
-:root {
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+/* ============================================================================
+ * Design Tokens Oficiais — Milkfed Devs && Reqs Lords (wdk-milkfed)
+ * Regra de contraste obrigatória:
+ *   - Temas escuros (dark, graphite): textos e objetos claros
+ *   - Temas claros (light, sepia): textos e objetos fortes (WCAG AAA)
+ * ============================================================================ */
+
+:root,
+[data-theme="dark"] {
+  --bg-app: #0F1117;
+  --bg-surface: #161922;
+  --bg-elevated: #1E222D;
+  --bg-hover: #2A2F3D;
+  --border-subtle: #2E3445;
+  --text-primary: #F0F4F8;
+  --text-secondary: #94A3B8;
+  --text-muted: #7C8CA1;
+  --accent: #FF6B00;
+  --accent-hover: #FF8533;
+  --accent-secondary: #FFE600;
+  --status-success: #00E676;
+  --status-danger: #FF3366;
+  --status-warning: #FF9900;
   color-scheme: dark;
+}
+
+[data-theme="graphite"] {
+  --bg-app: #1E232B;
+  --bg-surface: #262C36;
+  --bg-elevated: #2F3642;
+  --bg-hover: #3B4352;
+  --border-subtle: #444E60;
+  --text-primary: #F0F4F8;
+  --text-secondary: #CBD5E1;
+  --text-muted: #9AA7B8;
+  --accent: #FF6B00;
+  --accent-hover: #FF8533;
+  --accent-secondary: #FFE600;
+  --status-success: #00E676;
+  --status-danger: #FF3366;
+  --status-warning: #FBBF24;
+  color-scheme: dark;
+}
+
+[data-theme="light"] {
+  --bg-app: #F4F6F9;
+  --bg-surface: #FFFFFF;
+  --bg-elevated: #E9ECEF;
+  --bg-hover: #DDE2E7;
+  --border-subtle: #C5CCD4;
+  --text-primary: #111827;
+  --text-secondary: #374151;
+  --text-muted: #4B5563;
+  --accent: #C2410C;
+  --accent-hover: #EA580C;
+  --accent-secondary: #1D4ED8;
+  --status-success: #15803D;
+  --status-danger: #DC2626;
+  --status-warning: #B45309;
+  color-scheme: light;
+}
+
+[data-theme="sepia"] {
+  --bg-app: #F5EFEB;
+  --bg-surface: #FAF6F1;
+  --bg-elevated: #EDE4DC;
+  --bg-hover: #E2D5C8;
+  --border-subtle: #CCB9A6;
+  --text-primary: #2C2420;
+  --text-secondary: #3F3733;
+  --text-muted: #5F524C;
+  --accent: #C2410C;
+  --accent-hover: #EA580C;
+  --accent-secondary: #B45309;
+  --status-success: #15803D;
+  --status-danger: #DC2626;
+  --status-warning: #B45309;
+  color-scheme: light;
+}
+
+html {
+  font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
 }
 
 body {
   margin: 0;
   padding: 0;
-  background-color: #0B0F19;
-  color: #F8FAFC;
+  background-color: var(--bg-app);
+  color: var(--text-primary);
   -webkit-tap-highlight-color: transparent;
   min-height: 100vh;
+  transition: background-color 0.2s ease, color 0.2s ease;
 }
 
-/* Scrollbar estilizada sutil para mobile */
+.font-mono {
+  font-family: 'JetBrains Mono', 'Fira Code', Consolas, monospace;
+}
+
+.surface-card {
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+}
+
+.surface-elevated {
+  background-color: var(--bg-elevated);
+  color: var(--text-primary);
+}
+
+/* Adaptação de contraste automática para textos claros legados nos temas claro e sépia */
+[data-theme="light"] .theme-adapt-surface,
+[data-theme="sepia"] .theme-adapt-surface {
+  background-color: var(--bg-surface) !important;
+  color: var(--text-primary) !important;
+  border-color: var(--border-subtle) !important;
+}
+
+[data-theme="light"] .theme-adapt-header,
+[data-theme="sepia"] .theme-adapt-header {
+  background-color: color-mix(in srgb, var(--bg-surface) 92%, transparent) !important;
+  border-color: var(--border-subtle) !important;
+  color: var(--text-primary) !important;
+}
+
+[data-theme="light"] .theme-adapt-text,
+[data-theme="sepia"] .theme-adapt-text {
+  color: var(--text-primary) !important;
+}
+
+/* Scrollbar sutil alinhada ao tema */
 ::-webkit-scrollbar {
-  width: 4px;
-  height: 4px;
+  width: 6px;
+  height: 6px;
 }
 ::-webkit-scrollbar-thumb {
-  background: #334155;
+  background: var(--border-subtle);
   border-radius: 4px;
+}
+
+/* Respeito estrito a prefers-reduced-motion */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
