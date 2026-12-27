@@ -1,15 +1,15 @@
 <div align="center">
 
-# 📚 HQ Collections `v2.3.0`
+# 📚 HQ Collections `v2.4.0`
 ### *Plataforma Mobile-First & Desktop para Coleções de HQs, Mangás e Encadernados*
 
-[![Version](https://img.shields.io/badge/version-2.3.0-FF6B00?style=for-the-badge&logo=semver&logoColor=white)](#)
+[![Version](https://img.shields.io/badge/version-2.4.0-FF6B00?style=for-the-badge&logo=semver&logoColor=white)](#)
 [![Powered by Antigravity](https://img.shields.io/badge/Powered%20by-Google%20Antigravity-4285F4?style=for-the-badge&logo=google&logoColor=white)](https://deepmind.google/technologies/antigravity/)
 [![React](https://img.shields.io/badge/React-19-61DAFB?style=for-the-badge&logo=react&logoColor=black)](https://react.dev/)
 [![Vite](https://img.shields.io/badge/Vite-8.x-646CFF?style=for-the-badge&logo=vite&logoColor=white)](https://vite.dev/)
 [![TailwindCSS](https://img.shields.io/badge/TailwindCSS-3.x-38B2AC?style=for-the-badge&logo=tailwind-css&logoColor=white)](https://tailwindcss.com/)
 [![Firebase](https://img.shields.io/badge/Firebase-Auth%20%26%20Firestore-FFCA28?style=for-the-badge&logo=firebase&logoColor=black)](https://firebase.google.com/)
-[![Vitest](https://img.shields.io/badge/Vitest-57%20passed-6E9F18?style=for-the-badge&logo=vitest&logoColor=white)](https://vitest.dev/)
+[![Vitest](https://img.shields.io/badge/Vitest-62%20passed-6E9F18?style=for-the-badge&logo=vitest&logoColor=white)](https://vitest.dev/)
 
 <p align="center">
   <a href="#versão-em-português-brasil"><b>Português (Brasil)</b></a> | <a href="#english-version"><b>English</b></a>
@@ -22,7 +22,11 @@
 ## 🇧🇷 Versão em Português (Brasil)
 
 ### 🎯 Visão Geral
-O **HQ Collections `v2.3.0`** é uma aplicação web responsiva (mobile-first + desktop `max-w-6xl`) criada para colecionadores brasileiros de quadrinhos, mangás, encadernados, omnibus e boxes gerenciarem suas séries, edições lidas, lista de desejos, valor estimado do acervo, importação em lote, vitrine compartilhável e capas oficiais com agilidade e conformidade LGPD.
+O **HQ Collections `v2.4.0`** é uma aplicação web responsiva (mobile-first + desktop `max-w-6xl`) criada para colecionadores brasileiros de quadrinhos, mangás, encadernados, omnibus e boxes gerenciarem suas séries, edições lidas, lista de desejos, valor estimado do acervo, importação em lote, vitrine compartilhável e capas oficiais com agilidade e conformidade LGPD.
+
+### ✨ Novidades da `v2.4.0` (Landing Page Cinematográfica & Campanha)
+- **Nova Landing Page (`/unslop` + `wdk-milkfed`):** 9 seções assimétricas com **Demo Interativo clicável** (3 modos + `Editar` + 4 temas ao vivo), **Calculadora de Economia ética** (`R$ 0,33/dia • R$ 119,00/ano`), **vídeo real MP4 HD** (`549 KB`, `20,5s`), galeria de **5 screenshots reais com Lightbox (`Esc`)**, 4 fotos editoriais exclusivas, 3 personas BR, FAQ Accordion e OpenGraph (`og-cover.jpg`).
+- **Dossiê Completo de Campanha:** roteiros de Reels/Shorts (15s/30s/45s), Meta/Google Ads, comunidades BR, sequência de 5 e-mails, plano 30 dias e KPIs em [`documentation/CAMPANHA_MARKETING.md`](documentation/CAMPANHA_MARKETING.md) (100% ético e LGPD).
 
 ### ✨ Novidades da `v2.3.0` (Cadastro Inteligente ISBN/ISSN)
 - **Cascata de Herói / Grupo Principal:** 23 novos universos literários/graphic novels (`Terra-Média`, `Will Eisner`, `Sin City`, `Watchmen`, `Maus`, etc.) → Autor principal formatado → Título curto da obra, mais 19 novas editoras brasileiras.
@@ -56,7 +60,7 @@ O **HQ Collections `v2.3.0`** é uma aplicação web responsiva (mobile-first + 
 - **4 Temas Oficiais Milkfed (`wdk-milkfed`):** `Dark`, `Grafite Titânio`, `Light` e `Bege Conforto` com contraste WCAG AAA, tipografia `Inter` + `JetBrains Mono` e `prefers-reduced-motion`.
 - **Catálogo Brasileiro Expandido (retrocompatível):** `Mangá`, `Encadernado`, `Omnibus`, `Box`, `One-Shot` e editoras (`Panini`, `Panini Mangás`, `JBC`, `NewPOP`, `Mythos`, `Pipoca & Nanquim`, `DarkSide`, `Comix Zone`, `Devir`, `Conrad`, `Abril`, `MSP`, além de `Marvel`, `DC`, `Vertigo`, `Crossover`).
 - **Segurança & Conformidade LGPD (Lei nº 13.709/2018):** Termos de Uso, Política de Privacidade, consentimento desmarcado no cadastro, exportação/portabilidade JSON e CSV, exclusão permanente de conta, CORS allowlist, rate limit, validação RS256 e **0 vulnerabilidades** em `npm audit --omit=dev`.
-- **Qualidade Automatizada:** suíte **Vitest** (57 testes unitários em 9 arquivos), `oxlint` com 0 erros e `ErrorBoundary` global.
+- **Qualidade Automatizada:** suíte **Vitest** (62 testes unitários em 10 arquivos), `oxlint` com 0 erros e `ErrorBoundary` global.
 
 ### 🛠️ Como Executar Localmente
 ```bash
@@ -87,7 +91,11 @@ Desenvolvido com **Google Antigravity** utilizando o ecossistema **`wdk-pack`**:
 ## 🇺🇸 English Version
 
 ### 🎯 Overview
-**HQ Collections `v2.3.0`** is a responsive (mobile-first + desktop `max-w-6xl`) comic book, manga, graphic novel, omnibus, and box set collection manager tailored for Brazilian collectors, built with React 19, Vite 8, Tailwind CSS, Firebase (Auth/Firestore/Storage), PWA offline support, server-side Asaas billing, JSON/CSV safe importer, batch ISBN scanner, opt-in public sharing, and code-split performance.
+**HQ Collections `v2.4.0`** is a responsive (mobile-first + desktop `max-w-6xl`) comic book, manga, graphic novel, omnibus, and box set collection manager tailored for Brazilian collectors, built with React 19, Vite 8, Tailwind CSS, Firebase (Auth/Firestore/Storage), PWA offline support, server-side Asaas billing, JSON/CSV safe importer, batch ISBN scanner, opt-in public sharing, and code-split performance.
+
+### ✨ Highlights in `v2.4.0` (Cinematic Landing & Campaign)
+- **Redesigned Landing Page:** 9 asymmetric `/unslop` sections featuring a live **Interactive Hero Demo** (3 view modes, decoupled `Edit` toggle & live 4 Milkfed themes), ethical **Savings Calculator**, real **20.5s HD MP4 demo video (`549 KB`)**, **5 real screenshots gallery with Lightbox**, 4 bespoke editorial photographs, 3 Brazilian collector personas, FAQ accordion, and OpenGraph (`og-cover.jpg`).
+- **Full Marketing Campaign Playbook:** ethical, LGPD-compliant campaign dossier (Reels/Shorts scripts, Meta/Google Ads, BR community posts, 5-email sequence, 30-day plan & KPIs) in [`documentation/CAMPANHA_MARKETING.md`](documentation/CAMPANHA_MARKETING.md).
 
 ### ✨ Highlights in `v2.3.0` (Smart ISBN/ISSN Intake)
 - **Smart Spine / Hero Cascade:** 23 new literary/graphic novel universes (`Terra-Média`, `Will Eisner`, `Sin City`, `Watchmen`, `Maus`, etc.) → formatted primary author → short title fallback, plus 19 Brazilian publishers.
@@ -117,7 +125,7 @@ Desenvolvido com **Google Antigravity** utilizando o ecossistema **`wdk-pack`**:
 - **Hardened ISBN-10/13 & ISSN-977 Lookup:** Real checksum validation, magazine 2/5-digit add-on support, subtitle preservation, `AbortController` timeouts, and fixed React Hooks violations in camera scanner/profile modals.
 - **4 Milkfed Official Themes:** `Dark`, `Grafite Titânio`, `Light`, and `Bege Conforto` with WCAG AAA contrast tokens, `Inter` + `JetBrains Mono`, and `prefers-reduced-motion`.
 - **LGPD & Security:** Terms of Use & Privacy Policy, unchecked-by-default signup consent, JSON/CSV portability export, full account deletion, RS256 ID token verification, CORS allowlist, rate limiting, and **0 production `npm audit` vulnerabilities**.
-- **Automated Testing:** Vitest unit test suite (57/57 passing), `oxlint` (0 errors), and global `ErrorBoundary`.
+- **Automated Testing:** Vitest unit test suite (62/62 passing), `oxlint` (0 errors), and global `ErrorBoundary`.
 
 ### 🛠️ How to Run Locally
 ```bash
@@ -125,7 +133,7 @@ npm install
 npm --prefix frontend install
 npm run dev:frontend   # Dev server + /api/* middleware
 npm run lint           # oxlint (0 errors)
-npm run test           # Vitest (57/57 passed)
+npm run test           # Vitest (62/62 passed)
 npm run build          # Production Vite build
 ```
 

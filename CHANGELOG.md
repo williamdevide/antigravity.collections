@@ -2,6 +2,21 @@
 
 Todas as mudanças notáveis do **HQ Collections** são documentadas neste arquivo seguindo o formato [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [2.4.0] - 2026-12-27
+
+### Added
+- **Landing Page Cinematográfica (`LandingPage.jsx` + `components/landing/`):** reestruturada em 9 seções assimétricas sob `wdk-design` (`/unslop`), `wdk-milkfed` e `wdk-psicologia-marketing` (zero dark patterns, zero neon roxo, zero prova social inventada).
+- **Demo Interativo Vivo no Hero (`InteractiveHeroDemo.jsx`):** 3 modos funcionais (`Lista`, `Capas`, `Grade`), toggle `Editar` independente ciclando os 4 estágios (`none → owned → read → wishlist`) e seletor dos **4 temas oficiais Milkfed** ao vivo (`data-theme`).
+- **Calculadora de Economia Ética (`SavingsCalculator.jsx`):** sliders de gibis/mês e edições repetidas/ano com contabilidade mental transparente (`R$ 0,33/dia • R$ 119,00/ano`).
+- **Vídeo Real MP4 + Galeria Interativa (`ProductShowcaseGallery.jsx`):** vídeo H.264 `+faststart` (`demo-hq-collections.mp4`, `549 KB`, `20,5s`, respeitando `prefers-reduced-motion`) + 5 screenshots reais em WebP com Lightbox (`Esc`, `Anterior`/`Próxima`).
+- **Pacote de Mídia Otimizado (`frontend/public/media/`):** 4 fotografias editoriais exclusivas na paleta slate `#0F1117` + âmbar `#FF6B00` (`hero-editorial.webp`, `persona-banca.webp`, `persona-manga.webp`, `persona-graphic-novel.webp`), `og-cover.jpg` (`1200x630`), `demo-poster.jpg` e 5 screenshots reais (`~1,1 MB` total).
+- **Dossiê Completo de Campanha (`documentation/CAMPANHA_MARKETING.md`):** posicionamento, 3 personas BR, matriz comportamental LGPD, 3 roteiros de Reels/Shorts (15s/30s/45s), Meta Ads + Google Search Ads, templates orgânicos para comunidades BR, sequência de 5 e-mails, plano 30 dias e KPIs de funil.
+- **SEO & OpenGraph (`frontend/index.html`):** tags `og:*`, `twitter:card="summary_large_image"` e `canonical`.
+- **Testes (`landingPage.test.js`):** validação de `calculateCollectorSavings` e presença/integridade dos 12 ativos de mídia (**62/62 testes passando em 10 arquivos**).
+
+### Changed
+- `DESIGN.md`: atualizado para `v2.4.0` com referências curadas, catálogo dos 12 ativos, momento `Overdrive` e checklist `/unslop`.
+
 ## [2.3.0] - 2026-12-27
 
 ### Added

@@ -1,6 +1,13 @@
 /**
  * Versão e Nome do Sistema
  * Gerenciado automaticamente pelo Agente Orquestrador sob o padrão SemVer (MAJOR.MINOR.PATCH)
+ * v2.4.0: Landing Page Cinematográfica & Campanha Completa (branch feat/v2.4.0-marketing-landing-campaign):
+ *          Nova Landing Page em 9 seções assimétricas (anti-AI-slop /unslop + wdk-milkfed +
+ *          wdk-psicologia-marketing ético e LGPD) com demo interativo clicável (3 modos, Editar e
+ *          4 temas Milkfed ao vivo), Calculadora de Economia transparente (R$ 0,33/dia • R$ 119/ano),
+ *          vídeo real MP4 HD (549 KB, xfade com 5 screenshots reais), galeria com Lightbox (Esc),
+ *          4 fotos editoriais exclusivas, 3 personas BR, Bento Grid, FAQ Accordion, OpenGraph
+ *          (og-cover.jpg) e dossiê completo em documentation/CAMPANHA_MARKETING.md.
  * v2.3.0: Cadastro Inteligente ISBN/ISSN (branch feat/v2.3.0-smart-isbn-oneshot):
  *          Cascata inteligente de Herói/Grupo Principal (23 novos universos literários/graphic
  *          novels como Terra-Média, Will Eisner, Sin City, Watchmen, Maus -> Autor principal
@@ -169,4 +176,4 @@
  *         fallback progressivo para edições mais antigas ao rejeitar uma capa.
  */
 export const APP_NAME = 'HQ Collections';
-export const APP_VERSION = '2.3.0';
+export const APP_VERSION = '2.4.0';

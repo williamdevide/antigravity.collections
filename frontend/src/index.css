@@ -93,7 +93,37 @@ body {
   color: var(--text-primary);
   -webkit-tap-highlight-color: transparent;
   min-height: 100vh;
-  transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+/* Utilitários de transparência compatíveis com Tailwind v3.4 + CSS variables hex */
+@layer utilities {
+  .surface-header {
+    background-color: color-mix(in srgb, var(--bg-surface) 95%, transparent);
+  }
+  .surface-pill {
+    background-color: color-mix(in srgb, var(--bg-surface) 92%, transparent);
+  }
+  .surface-band {
+    background-color: color-mix(in srgb, var(--bg-surface) 48%, transparent);
+  }
+  .bg-accent-soft {
+    background-color: color-mix(in srgb, var(--accent) 12%, transparent);
+  }
+  .border-accent-soft {
+    border-color: color-mix(in srgb, var(--accent) 48%, transparent);
+  }
+  .ring-accent-soft {
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent);
+  }
+  .bg-success-soft {
+    background-color: color-mix(in srgb, var(--status-success) 12%, transparent);
+  }
+  .border-success-soft {
+    border-color: color-mix(in srgb, var(--status-success) 45%, transparent);
+  }
+  .border-subtle-soft {
+    border-color: color-mix(in srgb, var(--border-subtle) 70%, transparent);
+  }
 }
 
 .font-mono {
