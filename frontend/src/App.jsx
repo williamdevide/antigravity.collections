@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, lazy, Suspense } from 'react';
 import { 
   BookOpen, 
   Plus, 
@@ -100,18 +100,25 @@ import HeaderBar from './components/HeaderBar';
 import ProfileModal from './components/ProfileModal';
 import ClearCollectionModal from './components/ClearCollectionModal';
 import SettingsModal, { DEFAULT_USER_SETTINGS } from './components/SettingsModal';
-import VoiceInputModal from './components/VoiceInputModal';
-import SplashScreen from './components/SplashScreen';
-import BarcodeScannerModal from './components/BarcodeScannerModal';
 import MissingDataModal, { analyzeComicMissingData } from './components/MissingDataModal';
-import AboutView from './components/AboutView';
+import SplashScreen from './components/SplashScreen';
 import LegalModal from './components/LegalModal';
-import LandingPage from './components/LandingPage';
 import OnboardingWizard from './components/OnboardingWizard';
 import BuyMissingCard from './components/BuyMissingCard';
-import PlansModal from './components/PlansModal';
-import StatsFinanceModal from './components/StatsFinanceModal';
 import { usePwaInstall } from './hooks/usePwaInstall';
+import { useEntitlements } from './hooks/useEntitlements';
+
+// Code-splitting (v2.2.0): modais e telas pesadas carregadas sob demanda
+const VoiceInputModal = lazy(() => import('./components/VoiceInputModal'));
+const BarcodeScannerModal = lazy(() => import('./components/BarcodeScannerModal'));
+const BatchIsbnModal = lazy(() => import('./components/BatchIsbnModal'));
+const ImportCollectionModal = lazy(() => import('./components/ImportCollectionModal'));
+const ShareModal = lazy(() => import('./components/ShareModal'));
+const PublicShareView = lazy(() => import('./components/PublicShareView'));
+const AboutView = lazy(() => import('./components/AboutView'));
+const LandingPage = lazy(() => import('./components/LandingPage'));
+const PlansModal = lazy(() => import('./components/PlansModal'));
+const StatsFinanceModal = lazy(() => import('./components/StatsFinanceModal'));
 
 export default function App() {
   const [comics, setComics] = useState([]);
@@ -322,12 +329,24 @@ export default function App() {
   const [legalModal, setLegalModal] = useState({ open: false, tab: 'privacy' });
   const [showPlansModal, setShowPlansModal] = useState(false);
   const [showStatsModal, setShowStatsModal] = useState(false);
+  const [showImportModal, setShowImportModal] = useState(false);
+  const [showBatchIsbnModal, setShowBatchIsbnModal] = useState(false);
+  const [showShareModal, setShowShareModal] = useState(false);
+  const [publicShareId, setPublicShareId] = useState(() => {
+    try {
+      const code = new URLSearchParams(window.location.search).get('share') || '';
+      return /^[a-z0-9]{6,24}$/i.test(code) ? code : '';
+    } catch {
+      return '';
+    }
+  });
   const [unauthView, setUnauthView] = useState('landing'); // 'landing' | 'auth'
   const [authInitialMode, setAuthInitialMode] = useState('login');
   const [onboardingDismissed, setOnboardingDismissed] = useState(() => {
     try { return localStorage.getItem('hq_collections_onboarding_done') === 'true'; } catch { return false; }
   });
   const { canInstall: canInstallPwa, promptInstall: handleInstallPwa } = usePwaInstall();
+  const { entitlement } = useEntitlements(currentUser?.uid);
 
   // Controle de corrida para buscas sequenciais de ISBN
   const isbnRequestIdRef = useRef(0);
@@ -2753,11 +2772,44 @@ export default function App() {
     setComics(updated);
   };
 
+  const handleConfirmSafeMerge = async (finalUpsertList = []) => {
+    if (!Array.isArray(finalUpsertList) || finalUpsertList.length === 0) return;
+    const updated = await saveComicsBatch(currentUser?.uid || 'guest', finalUpsertList);
+    setComics(updated);
+    setSeriesToast({
+      type: 'success',
+      message: `${finalUpsertList.length} série(s) adicionada(s)/mesclada(s) com segurança!`,
+      detail: 'Capas manuais, preços e edições lidas existentes foram preservados.'
+    });
+    setTimeout(() => setSeriesToast(prev => (prev?.type === 'success' ? null : prev)), 5000);
+  };
+
+  const handleExitPublicShare = () => {
+    setPublicShareId('');
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('share');
+      window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+    } catch {}
+  };
+
+  // Vitrine pública somente leitura (?share=<codigo>) — sem exigir autenticação
+  if (publicShareId) {
+    return (
+      <Suspense fallback={null}>
+        <PublicShareView
+          shareId={publicShareId}
+          onExitShare={handleExitPublicShare}
+        />
+      </Suspense>
+    );
+  }
+
   // Se não autenticado e não estiver em modo convidado local, exibe Landing Page comercial -> AuthScreen
   if (!currentUser && !guestMode) {
     if (unauthView === 'landing') {
       return (
-        <>
+        <Suspense fallback={null}>
           <LandingPage
             onOpenAuth={(mode = 'login') => {
               setAuthInitialMode(mode);
@@ -2770,13 +2822,17 @@ export default function App() {
             onOpenAbout={() => setShowAboutView(true)}
             onOpenLegal={(tab = 'privacy') => setLegalModal({ open: true, tab })}
           />
-          <AboutView isOpen={showAboutView} onClose={() => setShowAboutView(false)} />
-          <LegalModal
-            isOpen={legalModal.open}
-            initialTab={legalModal.tab}
-            onClose={() => setLegalModal(prev => ({ ...prev, open: false }))}
-          />
-        </>
+          {showAboutView && (
+            <AboutView isOpen={showAboutView} onClose={() => setShowAboutView(false)} />
+          )}
+          {legalModal.open && (
+            <LegalModal
+              isOpen={legalModal.open}
+              initialTab={legalModal.tab}
+              onClose={() => setLegalModal(prev => ({ ...prev, open: false }))}
+            />
+          )}
+        </Suspense>
       );
     }
 
@@ -3672,12 +3728,16 @@ export default function App() {
         </div>
       )}
 
-      {/* MODAL DE LEITURA DE CÓDIGO DE BARRAS / ISBN POR CÂMERA */}
-      <BarcodeScannerModal 
-        isOpen={showBarcodeScanner}
-        onClose={() => setShowBarcodeScanner(false)}
-        onScanSuccess={handleBarcodeScanned}
-      />
+      {/* MODAL DE LEITURA DE CÓDIGO DE BARRAS / ISBN POR CÂMERA (lazy para não carregar html5-qrcode no boot) */}
+      {showBarcodeScanner && (
+        <Suspense fallback={null}>
+          <BarcodeScannerModal
+            isOpen={showBarcodeScanner}
+            onClose={() => setShowBarcodeScanner(false)}
+            onScanSuccess={handleBarcodeScanned}
+          />
+        </Suspense>
+      )}
 
       {/* MODAL DE CONSULTA DE DETALHES DA EDIÇÃO COM CAPA AMPLIADA E APROVAÇÃO (V VERDE) */}
       {viewingIssueDetail && (
@@ -5318,6 +5378,9 @@ export default function App() {
         }}
         onOpenStats={() => setShowStatsModal(true)}
         onOpenPlans={() => setShowPlansModal(true)}
+        onOpenImport={() => setShowImportModal(true)}
+        onOpenBatchIsbn={() => setShowBatchIsbnModal(true)}
+        onOpenShare={() => setShowShareModal(true)}
         onOpenAbout={() => setShowAboutView(true)}
         onOpenLegal={() => setLegalModal({ open: true, tab: 'privacy' })}
         canInstallPwa={canInstallPwa}
@@ -5326,33 +5389,85 @@ export default function App() {
       />
 
       {/* MODAL ESTATÍSTICAS, CONTROLE FINANCEIRO (R$) E WISHLIST */}
-      <StatsFinanceModal
-        isOpen={showStatsModal}
-        onClose={() => setShowStatsModal(false)}
-        comics={comics}
-        onUpdateCoverPrice={handleUpdateCoverPrice}
-      />
+      {showStatsModal && (
+        <Suspense fallback={null}>
+          <StatsFinanceModal
+            isOpen={showStatsModal}
+            onClose={() => setShowStatsModal(false)}
+            comics={comics}
+            onUpdateCoverPrice={handleUpdateCoverPrice}
+          />
+        </Suspense>
+      )}
 
-      {/* MODAL PLANOS FREE VS PRO (CHECKOUT ASAAS) */}
-      <PlansModal
-        isOpen={showPlansModal}
-        onClose={() => setShowPlansModal(false)}
-        currentUser={currentUser}
-        comics={comics}
-      />
+      {/* MODAL PLANOS FREE VS PRO (CHECKOUT ASAAS + ENTITLEMENTS REAL) */}
+      {showPlansModal && (
+        <Suspense fallback={null}>
+          <PlansModal
+            isOpen={showPlansModal}
+            onClose={() => setShowPlansModal(false)}
+            currentUser={currentUser}
+            comics={comics}
+            entitlement={entitlement}
+          />
+        </Suspense>
+      )}
+
+      {/* MODAL IMPORTAÇÃO SEGURA JSON/CSV (MESCLAGEM ADITIVA) */}
+      {showImportModal && (
+        <Suspense fallback={null}>
+          <ImportCollectionModal
+            isOpen={showImportModal}
+            onClose={() => setShowImportModal(false)}
+            comics={comics}
+            onConfirmImport={handleConfirmSafeMerge}
+          />
+        </Suspense>
+      )}
+
+      {/* MODAL SCANNER ISBN/ISSN EM LOTE (MODO PILHA DE GIBIS) */}
+      {showBatchIsbnModal && (
+        <Suspense fallback={null}>
+          <BatchIsbnModal
+            isOpen={showBatchIsbnModal}
+            onClose={() => setShowBatchIsbnModal(false)}
+            comics={comics}
+            onConfirmBatch={handleConfirmSafeMerge}
+          />
+        </Suspense>
+      )}
+
+      {/* MODAL COMPARTILHAR ESTANTE / WISHLIST (OPT-IN LGPD + CARD PNG) */}
+      {showShareModal && (
+        <Suspense fallback={null}>
+          <ShareModal
+            isOpen={showShareModal}
+            onClose={() => setShowShareModal(false)}
+            user={currentUser}
+            defaultDisplayName={currentUser?.displayName || ''}
+            comics={comics}
+          />
+        </Suspense>
+      )}
 
       {/* TELA INSTITUCIONAL SOBRE (MILKFED DEVS && REQS LORDS) */}
-      <AboutView
-        isOpen={showAboutView}
-        onClose={() => setShowAboutView(false)}
-      />
+      {showAboutView && (
+        <Suspense fallback={null}>
+          <AboutView
+            isOpen={showAboutView}
+            onClose={() => setShowAboutView(false)}
+          />
+        </Suspense>
+      )}
 
       {/* MODAL LEGAL (TERMOS DE USO E PRIVACIDADE LGPD) */}
-      <LegalModal
-        isOpen={legalModal.open}
-        initialTab={legalModal.tab}
-        onClose={() => setLegalModal(prev => ({ ...prev, open: false }))}
-      />
+      {legalModal.open && (
+        <LegalModal
+          isOpen={legalModal.open}
+          initialTab={legalModal.tab}
+          onClose={() => setLegalModal(prev => ({ ...prev, open: false }))}
+        />
+      )}
 
       {/* CENTRAL COMPLETAR DADOS FALTANTES (BUSCA + REVISÃO E CONFIRMAÇÃO) */}
       <MissingDataModal
@@ -5402,12 +5517,16 @@ export default function App() {
       />
 
       {/* MODAL DE ENTRADA POR VOZ INTELIGENTE */}
-      <VoiceInputModal
-        isOpen={showVoiceModal}
-        onClose={() => setShowVoiceModal(false)}
-        existingComics={comics}
-        onConfirmVoiceComic={handleConfirmVoiceComic}
-      />
+      {showVoiceModal && (
+        <Suspense fallback={null}>
+          <VoiceInputModal
+            isOpen={showVoiceModal}
+            onClose={() => setShowVoiceModal(false)}
+            existingComics={comics}
+            onConfirmVoiceComic={handleConfirmVoiceComic}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

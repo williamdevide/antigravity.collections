@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { X, Check, Crown, Loader2, ShieldCheck, AlertCircle, ExternalLink } from 'lucide-react';
 import { PLANS, getUserPlanStatus, requestAsaasCheckout } from '../services/billingService';
 
-export default function PlansModal({ isOpen, onClose, currentUser, comics = [] }) {
+export default function PlansModal({ isOpen, onClose, currentUser, comics = [], entitlement = null }) {
   const [loadingPlan, setLoadingPlan] = useState(null);
   const [feedback, setFeedback] = useState(null);
   const [billingType, setBillingType] = useState('PIX');
@@ -16,7 +16,7 @@ export default function PlansModal({ isOpen, onClose, currentUser, comics = [] }
 
   if (!isOpen) return null;
 
-  const status = getUserPlanStatus(currentUser, comics);
+  const status = getUserPlanStatus(currentUser, comics, null, entitlement);
 
   const handleSelectPlan = async (planId) => {
     if (planId === 'free') {
@@ -80,6 +80,18 @@ export default function PlansModal({ isOpen, onClose, currentUser, comics = [] }
           </button>
         </div>
 
+        {/* Aviso discreto para assinatura em atraso ou cancelada */}
+        {(status.subscriptionStatus === 'past_due' || status.subscriptionStatus === 'canceled') && (
+          <div className="p-3 rounded-xl border border-amber-500/30 bg-amber-500/10 text-xs flex items-start gap-2 text-[var(--text-primary)]">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-500" />
+            <p>
+              {status.subscriptionStatus === 'past_due'
+                ? 'Há um pagamento pendente na sua assinatura. Regularize abaixo para manter o acesso Pro sem interrupções.'
+                : 'Sua assinatura Pro está cancelada. Você pode reativar quando quiser escolhendo um dos planos abaixo.'}
+            </p>
+          </div>
+        )}
+
         {/* Uso Atual */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">
           <div className="space-y-1.5">
@@ -136,17 +148,26 @@ export default function PlansModal({ isOpen, onClose, currentUser, comics = [] }
             {feedback.type === 'error' ? <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" /> : <ShieldCheck className="w-4 h-4 shrink-0 mt-0.5 text-[var(--accent)]" />}
             <div className="space-y-1.5">
               <p>{feedback.message}</p>
-              {typeof feedback.url === 'string' && feedback.url.startsWith('https://') && (
-                <a
-                  href={feedback.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 font-bold text-[var(--accent)] hover:underline"
-                >
-                  <span>Abrir pagamento seguro no Asaas</span>
-                  <ExternalLink className="w-3.5 h-3.5" />
-                </a>
-              )}
+              {(() => {
+                try {
+                  const u = new URL(String(feedback.url || ''));
+                  const isAsaas = u.protocol === 'https:' && (u.hostname === 'asaas.com' || u.hostname.endsWith('.asaas.com'));
+                  if (!isAsaas) return null;
+                  return (
+                    <a
+                      href={u.href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 font-bold text-[var(--accent)] hover:underline"
+                    >
+                      <span>Abrir pagamento seguro no Asaas</span>
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+                  );
+                } catch {
+                  return null;
+                }
+              })()}
             </div>
           </div>
         )}

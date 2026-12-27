@@ -1,23 +1,18 @@
 # HANDOFF.md — HQ Collections
 
-**Versão atual:** `v2.1.0` (branch `feature/v2.1-commercial-phase2`)  
+**Versão atual:** `v2.2.0` (branch `feature/v2.2-commercial-phase3`)  
 **Produção:** `https://wdk-collections.vercel.app` (Projeto Vercel `prj_IeQ9T9cAqzrRGH5euAn7CzHYVHHI`)  
-**Firebase:** `antigravitycollections` (`firestore.rules` publicado)  
-**Restrição P0:** Preservar 100% da coleção real em `/users/{uid}/comics` (schema aditivo/retrocompatível).
+**Firebase:** `antigravitycollections` (`firestore.rules` com `/public_shares`, `/catalog_editions` endurecido e `/entitlements` read-only)  
+**Restrição P0:** Preservar 100% da coleção real em `/users/{uid}/comics` (schema estritamente aditivo/retrocompatível).
 
-## O que foi concluído na Fase 2 (`v2.1.0`)
-- **Guia de chaves & `.env`:** criado [documentation/GUIA_CHAVES_API.md](documentation/GUIA_CHAVES_API.md) com links oficiais e limites; `.env.example`, `.env` e `frontend/.env` atualizados com espaços vazios sem expor segredos.
-- **Aquisição & Ativação:** `LandingPage.jsx` (apenas deslogados), `OnboardingWizard.jsx` (30s, apenas `comics.length === 0`) e integração em `AuthScreen.jsx`.
-- **PWA Offline-First:** `manifest.webmanifest`, `sw.js` (ignora `/api/` e `/__/`), `usePwaInstall.js` e opção "Instalar App" no `DrawerMenu.jsx`.
-- **Monetização & Finanças (Soft-Launch):** `billingService.js` + `PlansModal.jsx` + `api/billing/checkout.js` + `api/billing/webhook.js` (Asaas Pix/Cartão/Boleto, sem bloquear usuários enquanto `VITE_BILLING_ENFORCE_LIMITS !== 'true'`), `affiliateService.js` + `BuyMissingCard.jsx` (Amazon BR, Panini BR/Awin, Shopee com transparência LGPD) e `financeStats.js` + `StatsFinanceModal.jsx` (`coverPrice`, `issuePrices` aditivos).
-- **Hardening pós-auditoria & QA:** `coverPrice`/`issuePrices` removidos de `isValidCatalogEdition`, sanitizadores unificados em `firebase.js`, removido e-mail fundador hardcoded do bundle, `emailVerified` + `isSafeHttpsUrl` em `checkout.js`, rate limit isolado por `scope` (corrigindo HTTP 429 no checkout durante buscas de capa), webhook sem CORS e polimento UI no Onboarding/botão `"Adicionar HQ"`.
+## O que foi concluído na Fase 3 (`v2.2.0`)
+- **Billing server-side leve:** `api/_lib/firestoreAdmin.js` (Firestore REST API + JWT RS256 nativo, zero `firebase-admin`), `api/billing/webhook.js` (SHA-256 `timingSafeEqual`, retry `503` em falha com SA configurada, allowlist `planId`), `useEntitlements.js`, `billingService.js` e `PlansModal.jsx` (validação `*.asaas.com`).
+- **Importador & Scanner em Lote:** `collectionImport.js` (JSON/CSV RFC-4180 round-trip + mesclagem aditiva segura + anti-DoS/prototype lookup), `ImportCollectionModal.jsx` e `BatchIsbnModal.jsx` ("Modo Pilha de Gibis" com `html5-qrcode` contínuo + digitação manual).
+- **Vitrine Pública Opt-In LGPD & Card PNG:** `shareService.js` (sem `coverPrice`, `issuePrices`, `email` ou Base64, `crypto.getRandomValues`), `ShareModal.jsx` (`Só Wishlist` / `Estante Completa`, Card `1080x1350`, WhatsApp, revogar em 1 clique) e `PublicShareView.jsx` (`/?share=<codigo>` com `BuyMissingCard`).
+- **Performance (Code-Splitting):** `manualChunks` Vite 8/Rolldown + `React.lazy`/`Suspense` em `App.jsx` — chunk principal `index.js` caiu de **1,56 MB** para **~289 kB (~71 kB gzip)**, com `html5-qrcode` (`367 kB`) isolado sob demanda.
+- **Regras & Auditoria:** `firestore.rules` validado por `firestore-rules-author` (dry-run OK); `wdk-auditor-seguranca` (`APROVADO COM RESSALVAS`, 0 Críticos/Altos, 0 CVEs `npm audit`).
 
-## Decisões técnicas e arquivos-chave
-- `VITE_FOUNDER_EMAILS`: sem fallback hardcoded; preencher no `frontend/.env` e na Vercel antes de ativar `VITE_BILLING_ENFORCE_LIMITS="true"`.
-- `api/_lib/security.js`: rate limit namespaced (`default`, `billing:checkout`, `billing:webhook`).
-- `firestore.rules`: preços privados somente em `/users/{uid}/comics` (`isValidComic`).
-
-## Próximos passos imediatos (Fase 3 / Ativação)
-1. Preencher chaves opcionais no `.env`, `frontend/.env` e na Vercel seguindo `documentation/GUIA_CHAVES_API.md` (`GOOGLE_BOOKS_API_KEY`, `ASAAS_*`, `VITE_AFFILIATE_*`, `VITE_FOUNDER_EMAILS`).
-2. Configurar webhook do Asaas apontando para `https://wdk-collections.vercel.app/api/billing/webhook` com `ASAAS_WEBHOOK_TOKEN`.
-3. Persistir status de assinatura no Firestore via Firebase Admin SDK no webhook quando ativar cobrança real (`VITE_BILLING_ENFORCE_LIMITS="true"`).
+## Decisões técnicas e notas pós-release
+- `FIREBASE_SERVICE_ACCOUNT_JSON` (opcional): espaço pronto em `.env` e passo a passo em `documentation/GUIA_CHAVES_API.md` (seção 6.1). Sem ela, o webhook segue em soft-launch seguro (`persisted: false`).
+- `VITE_BILLING_ENFORCE_LIMITS="false"` mantido em soft-launch até preenchimento de `VITE_FOUNDER_EMAILS`, `ASAAS_*` e `FIREBASE_SERVICE_ACCOUNT_JSON` na Vercel.
+- Próximos aprimoramentos (v2.3.0): mover vínculo de posse `ownerUid` de `/public_shares` para `/users/{uid}/shares`, deduplicação idempotente por `lastEventId`/`lastEventAt` no webhook e claim server-side no lugar de `VITE_FOUNDER_EMAILS`.

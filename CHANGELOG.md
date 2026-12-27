@@ -2,6 +2,27 @@
 
 Todas as mudanças notáveis do **HQ Collections** são documentadas neste arquivo seguindo o formato [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [2.2.0] - 2026-12-27
+
+### Added
+- **Persistência Server-Side de Assinaturas (`api/_lib/firestoreAdmin.js`, `useEntitlements.js`):** cliente mínimo da Firestore REST API v1 via Service Account JWT RS256 nativo (`node:crypto`, zero `firebase-admin`), fallback gracioso sem credencial (`service-account-not-configured`) e escuta em tempo real de `/users/{uid}/entitlements/subscription`.
+- **Importador Seguro JSON/CSV (`collectionImport.js`, `ImportCollectionModal.jsx`):** suporte a JSON (backup oficial ou array) e CSV RFC-4180 (BOM UTF-8, `,`/`;`, headers PT-BR/EN, round-trip completo com `exportUserCollection` e anti-formula injection), com prévia e mesclagem estritamente aditiva (nunca sobrescreve edições lidas, capas manuais ou preços existentes).
+- **Scanner ISBN/ISSN em Lote (`BatchIsbnModal.jsx`):** "Modo Pilha de Gibis" com câmera contínua (`html5-qrcode`, cooldown de 2,2s), digitação rápida (`Enter`), fila editável com `AbortController` e adição em lote via mesclagem segura.
+- **Vitrine Pública Opt-In LGPD & Card Social (`shareService.js`, `ShareModal.jsx`, `PublicShareView.jsx`):** link público somente leitura `/?share=<codigo>` (desligado por padrão, revogável em 1 clique, modos **Só Wishlist** e **Estante Completa sem R$**), Card PNG `1080x1350` no tema Milkfed Dark + `#FF6B00`, texto pronto para WhatsApp e integração com `BuyMissingCard`.
+- **Code-Splitting Vite 8 / Rolldown:** `manualChunks` (`vendor-firebase`, `vendor-scanner`, `vendor-icons`, `vendor-react`) + `React.lazy`/`Suspense` em `App.jsx` — chunk principal `index.js` reduzido de `1,56 MB` (`451 kB` gzip) para `~289 kB` (`~71 kB` gzip), isolando `html5-qrcode` (`367 kB`) sob demanda.
+
+### Changed
+- `api/billing/webhook.js`: persiste `entitlements/subscription` em eventos válidos, valida `planId` em allowlist, compara tokens via digest SHA-256 em `timingSafeEqual` (sem vazar comprimento), retorna HTTP `503` para retry do Asaas se a escrita falhar com Service Account configurada e sanitiza logs sem PII/erro bruto.
+- `api/_lib/firestoreAdmin.js`: leitura dinâmica de `projectId`, validação `UID_REGEX` interna e invalidação de `tokenCache` em HTTP `401`.
+- `firestore.rules`: adicionado `/public_shares/{shareId}` (`allow get: if true`, `allow list: if false`, `hasOnly` + `hasAll` nas 8 chaves, dono obrigatório em `create`/`update`/`delete`) e endurecido `isValidCatalogEdition` exigindo `contributedBy == request.auth.uid` e `catalogId == path`.
+- `frontend/src/services/billingService.js` e `PlansModal.jsx`: integração com `entitlement` real (`active`/`past_due`/`canceled`) e validação estrita de hostname `*.asaas.com` no link de pagamento.
+- `frontend/src/components/DrawerMenu.jsx` e `App.jsx`: atalhos para **Importar Coleção**, **Scanner em Lote** e **Compartilhar Estante**; roteamento `?share=<codigo>`; `LegalModal` mantido estático (eliminando aviso de dynamic import).
+- `documentation/GUIA_CHAVES_API.md` e `.env.example`: adicionada seção 6.1 para `FIREBASE_SERVICE_ACCOUNT_JSON`.
+
+### Fixed
+- `frontend/src/utils/collectionImport.js`: proteção anti-DoS em `parseIssueList` (limite de tokens/tamanho), validação de chave numérica `1..10000` e teto de tamanho em `issuePrices`/`issueCovers`/`issueStates` e `Object.hasOwn(HEADER_ALIASES, key)`.
+- `frontend/src/services/shareService.js`: removido fallback `Math.random()` em `generateShareCode` (exige `crypto.getRandomValues`).
+
 ## [2.1.0] - 2026-12-27
 
 ### Added

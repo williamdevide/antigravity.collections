@@ -1,6 +1,15 @@
 /**
  * Versão e Nome do Sistema
  * Gerenciado automaticamente pelo Agente Orquestrador sob o padrão SemVer (MAJOR.MINOR.PATCH)
+ * v2.2.0: Fase 3 Comercial (branch feature/v2.2-commercial-phase3):
+ *          Persistência server-side de assinaturas via Firestore REST API + JWT RS256 nativo
+ *          (api/_lib/firestoreAdmin.js + webhook.js com retry 503 e hash SHA-256 timingSafeEqual)
+ *          + hook useEntitlements.js; Importador JSON/CSV RFC-4180 round-trip com mesclagem aditiva
+ *          segura (collectionImport.js + ImportCollectionModal.jsx); Scanner ISBN/ISSN em Lote
+ *          "Modo Pilha de Gibis" (BatchIsbnModal.jsx); Vitrine Pública Opt-In LGPD ?share=<codigo>
+ *          sem preços/email/Base64 + Card PNG 1080x1350 + WhatsApp (shareService.js, ShareModal.jsx,
+ *          PublicShareView.jsx, /public_shares em firestore.rules com allow list: false);
+ *          Code-splitting Vite 8 / Rolldown + React.lazy (index.js de 1,56 MB para ~289 kB).
  * v2.1.0: Fase 2 Comercial (branch feature/v2.1-commercial-phase2):
  *          Landing Page de conversão para visitantes deslogados, OnboardingWizard de 30s (para coleções
  *          vazias), PWA offline-first (manifest.webmanifest + sw.js + hook usePwaInstall),
@@ -144,4 +153,4 @@
  *         fallback progressivo para edições mais antigas ao rejeitar uma capa.
  */
 export const APP_NAME = 'HQ Collections';
-export const APP_VERSION = '2.1.0';
+export const APP_VERSION = '2.2.0';

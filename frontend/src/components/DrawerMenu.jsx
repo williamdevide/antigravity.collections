@@ -13,7 +13,10 @@ import {
   Scale,
   BarChart3,
   Crown,
-  Download
+  Download,
+  Upload,
+  ScanBarcode,
+  Share2
 } from 'lucide-react';
 import { APP_NAME, APP_VERSION } from '../version';
 import AppLogo from './AppLogo';
@@ -31,6 +34,9 @@ export default function DrawerMenu({
   onOpenMissingData,
   onOpenStats,
   onOpenPlans,
+  onOpenImport,
+  onOpenBatchIsbn,
+  onOpenShare,
   onOpenAbout,
   onOpenLegal,
   canInstallPwa = false,
@@ -81,6 +87,24 @@ export default function DrawerMenu({
       icon: Database,
       badge: missingMetadataCount > 0 ? `${missingMetadataCount}` : null,
       onClick: onOpenMissingData
+    },
+    {
+      label: 'Importar Coleção',
+      desc: 'JSON/CSV com mesclagem segura',
+      icon: Upload,
+      onClick: onOpenImport
+    },
+    {
+      label: 'Scanner em Lote',
+      desc: 'Modo pilha de gibis (ISBN/ISSN)',
+      icon: ScanBarcode,
+      onClick: onOpenBatchIsbn
+    },
+    {
+      label: 'Compartilhar Estante',
+      desc: 'Link público LGPD ou Card PNG',
+      icon: Share2,
+      onClick: onOpenShare
     },
     {
       label: 'Estatísticas & Finanças',

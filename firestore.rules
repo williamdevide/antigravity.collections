@@ -4,8 +4,13 @@ service cloud.firestore {
   match /databases/{database}/documents {
 
     // ===============================================================
-    // Arquitetura de Segurança — HQs Collections v2.0.0
+    // Arquitetura de Segurança — HQs Collections v2.2.0 (Fase 3 Comercial)
     // 100% retrocompatível com coleções reais em /users/{uid}/comics
+    //
+    // Modelos assumidos (novos/alterados na v2.2.0):
+    // - /catalog_editions/{catalogId}: metadados públicos curados; contributedBy obrigatório == auth.uid
+    // - /public_shares/{shareId}: vitrine pública somente-leitura por link exato (sem list, sem preços, sem PII)
+    //   Campos: shareId, ownerUid, displayName, mode, stats, items, updatedAt, version
     // ===============================================================
 
     function isAuthenticated() {
@@ -99,7 +104,7 @@ service cloud.firestore {
     }
 
     // Catálogo Mestre Compartilhado (/catalog_editions/{catalogId})
-    function isValidCatalogEdition(data) {
+    function isValidCatalogEdition(data, catalogId) {
       return data.keys().hasOnly([
           'catalogId', 'title', 'normalizedTitle', 'issueNumber', 'isbn',
           'coverUrl', 'publisher', 'brazilPublisher', 'startYear', 'mainHero',
@@ -107,7 +112,7 @@ service cloud.firestore {
         ])
         && ('title' in data && data.title is string && data.title.size() > 0 && data.title.size() <= 200)
         && ('normalizedTitle' in data && data.normalizedTitle is string && data.normalizedTitle.size() <= 200)
-        && (!('catalogId' in data) || (data.catalogId is string && data.catalogId.size() <= 200))
+        && (!('catalogId' in data) || (data.catalogId is string && data.catalogId.size() <= 200 && data.catalogId == catalogId))
         && (!('issueNumber' in data) || (data.issueNumber is int || data.issueNumber is float))
         && (!('isbn' in data) || (data.isbn is string && data.isbn.size() <= 30))
         && (!('coverUrl' in data) || (data.coverUrl is string && data.coverUrl.size() <= 1000 && (data.coverUrl == '' || data.coverUrl.matches('^https://.*') || data.coverUrl.matches('^/api/image-proxy.*'))))
@@ -118,7 +123,29 @@ service cloud.firestore {
         && (!('synopsis' in data) || (data.synopsis is string && data.synopsis.size() <= 4000))
         && (!('source' in data) || (data.source is string && data.source.size() <= 120))
         && (!('updatedAt' in data) || (data.updatedAt is timestamp || (data.updatedAt is string && data.updatedAt.size() <= 50)))
-        && (!('contributedBy' in data) || (data.contributedBy is string && data.contributedBy == request.auth.uid));
+        && ('contributedBy' in data && data.contributedBy is string && data.contributedBy == request.auth.uid);
+    }
+
+    // Vitrine Pública Sanitizada (/public_shares/{shareId}) — Fase 3 Comercial
+    // Proíbe estritamente campos de preço (coverPrice, issuePrices), PII (email, uid) e manualCovers
+    function isValidPublicShare(data, shareId) {
+      return data.keys().hasOnly([
+          'shareId', 'ownerUid', 'displayName', 'mode',
+          'stats', 'items', 'updatedAt', 'version'
+        ])
+        && data.keys().hasAll([
+          'shareId', 'ownerUid', 'displayName', 'mode',
+          'stats', 'items', 'updatedAt', 'version'
+        ])
+        && shareId.matches('^[a-zA-Z0-9]{6,24}$')
+        && data.shareId is string && data.shareId == shareId
+        && data.ownerUid is string && data.ownerUid == request.auth.uid
+        && data.displayName is string && data.displayName.size() <= 80
+        && data.mode in ['wishlist', 'collection']
+        && data.stats is map && data.stats.size() <= 10
+        && data.items is list && data.items.size() <= 300
+        && data.updatedAt is string && data.updatedAt.size() <= 50
+        && data.version is string && data.version.size() <= 20;
     }
 
     // 1. Escopo Isolado de Usuário (/users/{userId})
@@ -153,19 +180,34 @@ service cloud.firestore {
     // Previne catalog poisoning: atualização restrita ao próprio autor (ou Admin SDK)
     match /catalog_editions/{catalogId} {
       allow read: if isAuthenticated();
-      allow create: if isAuthenticated() && isValidCatalogEdition(request.resource.data);
+      allow create: if isAuthenticated() && isValidCatalogEdition(request.resource.data, catalogId);
       allow update: if isAuthenticated()
                     && resource.data.contributedBy == request.auth.uid
-                    && isValidCatalogEdition(request.resource.data);
+                    && isValidCatalogEdition(request.resource.data, catalogId);
       allow delete: if false;
     }
 
-    // 3. Coleção Legada (/comics/{comicId}) — completamente bloqueada em produção
+    // 3. Vitrine Pública Sanitizada (leitura pública SOMENTE por link exato; list bloqueada)
+    match /public_shares/{shareId} {
+      allow get: if true;
+      allow list: if false;
+      allow create: if isAuthenticated()
+                    && request.resource.data.ownerUid == request.auth.uid
+                    && isValidPublicShare(request.resource.data, shareId);
+      allow update: if isAuthenticated()
+                    && resource.data.ownerUid == request.auth.uid
+                    && request.resource.data.ownerUid == request.auth.uid
+                    && isValidPublicShare(request.resource.data, shareId);
+      allow delete: if isAuthenticated()
+                    && resource.data.ownerUid == request.auth.uid;
+    }
+
+    // 4. Coleção Legada (/comics/{comicId}) — completamente bloqueada em produção
     match /comics/{comicId} {
       allow read, write: if false;
     }
 
-    // 4. Default Deny global
+    // 5. Default Deny global
     match /{document=**} {
       allow read, write: if false;
     }

@@ -88,6 +88,33 @@ function apiDevPlugin() {
 
 export default defineConfig({
   plugins: [react(), apiDevPlugin()],
+  build: {
+    rolldownOptions: {
+      output: {
+        manualChunks(id) {
+          const normalized = id.replace(/\\/g, '/');
+          if (
+            normalized.includes('/node_modules/firebase/') ||
+            normalized.includes('/node_modules/@firebase/')
+          ) {
+            return 'vendor-firebase';
+          }
+          if (normalized.includes('/node_modules/html5-qrcode/')) {
+            return 'vendor-scanner';
+          }
+          if (normalized.includes('/node_modules/lucide-react/')) {
+            return 'vendor-icons';
+          }
+          if (
+            normalized.includes('/node_modules/react-dom/') ||
+            normalized.includes('/node_modules/react/')
+          ) {
+            return 'vendor-react';
+          }
+        }
+      }
+    }
+  },
   test: {
     environment: 'node',
     globals: true

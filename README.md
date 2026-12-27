@@ -1,15 +1,15 @@
 <div align="center">
 
-# 📚 HQ Collections `v2.1.0`
+# 📚 HQ Collections `v2.2.0`
 ### *Plataforma Mobile-First & Desktop para Coleções de HQs, Mangás e Encadernados*
 
-[![Version](https://img.shields.io/badge/version-2.1.0-FF6B00?style=for-the-badge&logo=semver&logoColor=white)](#)
+[![Version](https://img.shields.io/badge/version-2.2.0-FF6B00?style=for-the-badge&logo=semver&logoColor=white)](#)
 [![Powered by Antigravity](https://img.shields.io/badge/Powered%20by-Google%20Antigravity-4285F4?style=for-the-badge&logo=google&logoColor=white)](https://deepmind.google/technologies/antigravity/)
 [![React](https://img.shields.io/badge/React-19-61DAFB?style=for-the-badge&logo=react&logoColor=black)](https://react.dev/)
 [![Vite](https://img.shields.io/badge/Vite-8.x-646CFF?style=for-the-badge&logo=vite&logoColor=white)](https://vite.dev/)
 [![TailwindCSS](https://img.shields.io/badge/TailwindCSS-3.x-38B2AC?style=for-the-badge&logo=tailwind-css&logoColor=white)](https://tailwindcss.com/)
 [![Firebase](https://img.shields.io/badge/Firebase-Auth%20%26%20Firestore-FFCA28?style=for-the-badge&logo=firebase&logoColor=black)](https://firebase.google.com/)
-[![Vitest](https://img.shields.io/badge/Vitest-27%20passed-6E9F18?style=for-the-badge&logo=vitest&logoColor=white)](https://vitest.dev/)
+[![Vitest](https://img.shields.io/badge/Vitest-44%20passed-6E9F18?style=for-the-badge&logo=vitest&logoColor=white)](https://vitest.dev/)
 
 <p align="center">
   <a href="#versão-em-português-brasil"><b>Português (Brasil)</b></a> | <a href="#english-version"><b>English</b></a>
@@ -22,9 +22,16 @@
 ## 🇧🇷 Versão em Português (Brasil)
 
 ### 🎯 Visão Geral
-O **HQ Collections `v2.1.0`** é uma aplicação web responsiva (mobile-first + desktop `max-w-6xl`) criada para colecionadores brasileiros de quadrinhos, mangás, encadernados, omnibus e boxes gerenciarem suas séries, edições lidas, lista de desejos, valor estimado do acervo e capas oficiais com agilidade e conformidade LGPD.
+O **HQ Collections `v2.2.0`** é uma aplicação web responsiva (mobile-first + desktop `max-w-6xl`) criada para colecionadores brasileiros de quadrinhos, mangás, encadernados, omnibus e boxes gerenciarem suas séries, edições lidas, lista de desejos, valor estimado do acervo, importação em lote, vitrine compartilhável e capas oficiais com agilidade e conformidade LGPD.
 
-### ✨ Novidades da `v2.1.0` (Fase 2 Comercial)
+### ✨ Novidades da `v2.2.0` (Fase 3 Comercial)
+- **Billing Server-Side Leve (`api/_lib/firestoreAdmin.js` + `useEntitlements.js`):** webhook Asaas grava assinaturas direto no Firestore REST API via JWT RS256 nativo (zero `firebase-admin`), retry `503` em falhas transitórias e digest SHA-256 `timingSafeEqual`.
+- **Importador Seguro JSON/CSV (`ImportCollectionModal.jsx`):** round-trip completo com backup oficial, prévia antes de gravar e mesclagem estritamente aditiva (preserva edições lidas, capas manuais e preços).
+- **Scanner ISBN/ISSN em Lote (`BatchIsbnModal.jsx`):** "Modo Pilha de Gibis" com câmera contínua (`html5-qrcode`) e entrada rápida por teclado.
+- **Vitrine Pública Opt-In LGPD (`ShareModal.jsx` + `PublicShareView.jsx`):** link `/?share=<codigo>` revogável em 1 clique (**Só Wishlist** ou **Estante Completa sem R$**), Card PNG `1080x1350` e compartilhamento no WhatsApp.
+- **Performance (Code-Splitting):** `manualChunks` Vite 8/Rolldown + `React.lazy`, reduzindo `index.js` de `1,56 MB` para **`~289 kB` (`~71 kB` gzip)**.
+
+### ✨ Recursos Consolidados da `v2.1.0` (Fase 2 Comercial)
 - **Landing Page Comercial (`LandingPage.jsx`):** página de conversão para visitantes deslogados (usuários autenticados acessam direto a estante).
 - **Onboarding de 30s (`OnboardingWizard.jsx`):** seleção rápida de séries brasileiras populares para novas contas vazias.
 - **PWA Offline-First:** `manifest.webmanifest`, `sw.js` e instalação guiada no menu lateral.
@@ -41,7 +48,7 @@ O **HQ Collections `v2.1.0`** é uma aplicação web responsiva (mobile-first + 
 - **4 Temas Oficiais Milkfed (`wdk-milkfed`):** `Dark`, `Grafite Titânio`, `Light` e `Bege Conforto` com contraste WCAG AAA, tipografia `Inter` + `JetBrains Mono` e `prefers-reduced-motion`.
 - **Catálogo Brasileiro Expandido (retrocompatível):** `Mangá`, `Encadernado`, `Omnibus`, `Box`, `One-Shot` e editoras (`Panini`, `Panini Mangás`, `JBC`, `NewPOP`, `Mythos`, `Pipoca & Nanquim`, `DarkSide`, `Comix Zone`, `Devir`, `Conrad`, `Abril`, `MSP`, além de `Marvel`, `DC`, `Vertigo`, `Crossover`).
 - **Segurança & Conformidade LGPD (Lei nº 13.709/2018):** Termos de Uso, Política de Privacidade, consentimento desmarcado no cadastro, exportação/portabilidade JSON e CSV, exclusão permanente de conta, CORS allowlist, rate limit, validação RS256 e **0 vulnerabilidades** em `npm audit --omit=dev`.
-- **Qualidade Automatizada:** suíte **Vitest** (27 testes unitários), `oxlint` com 0 erros e `ErrorBoundary` global.
+- **Qualidade Automatizada:** suíte **Vitest** (44 testes unitários em 9 arquivos), `oxlint` com 0 erros e `ErrorBoundary` global.
 
 ### 🛠️ Como Executar Localmente
 ```bash
@@ -72,9 +79,16 @@ Desenvolvido com **Google Antigravity** utilizando o ecossistema **`wdk-pack`**:
 ## 🇺🇸 English Version
 
 ### 🎯 Overview
-**HQ Collections `v2.1.0`** is a responsive (mobile-first + desktop `max-w-6xl`) comic book, manga, graphic novel, omnibus, and box set collection manager tailored for Brazilian collectors, built with React 19, Vite 8, Tailwind CSS, Firebase (Auth/Firestore/Storage), PWA offline support, Asaas billing (soft-launch), and Vercel Serverless Functions.
+**HQ Collections `v2.2.0`** is a responsive (mobile-first + desktop `max-w-6xl`) comic book, manga, graphic novel, omnibus, and box set collection manager tailored for Brazilian collectors, built with React 19, Vite 8, Tailwind CSS, Firebase (Auth/Firestore/Storage), PWA offline support, server-side Asaas billing, JSON/CSV safe importer, batch ISBN scanner, opt-in public sharing, and code-split performance.
 
-### ✨ Highlights in `v2.1.0` (Commercial Phase 2)
+### ✨ Highlights in `v2.2.0` (Commercial Phase 3)
+- **Server-Side Billing Persistence:** Zero-dependency Firestore REST client using native RS256 JWT (`api/_lib/firestoreAdmin.js`), SHA-256 `timingSafeEqual` webhook verification with `503` retries, and real-time `useEntitlements` hook.
+- **Safe Additive JSON/CSV Importer:** RFC-4180 CSV & JSON round-trip import with preview and strict non-destructive merging (never overwrites read states, manual covers, or prices).
+- **Batch ISBN/ISSN Scanner:** Continuous camera & keyboard-entry queue ("Stack Mode") powered by lazy-loaded `html5-qrcode`.
+- **Opt-In Public Shelf & Social Card:** LGPD-compliant `/?share=<code>` read-only view (`wishlist` or price-free `collection`), `allow list: false`, `1080x1350` PNG card generator, and WhatsApp formatter.
+- **Code-Splitting Performance:** Vite 8 / Rolldown `manualChunks` + `React.lazy`, slashing initial `index.js` from `1.56 MB` to **`~289 kB` (`~71 kB` gzip)**.
+
+### ✨ Highlights from `v2.1.0` (Commercial Phase 2)
 - **Commercial Landing Page & 30s Onboarding:** High-contrast conversion landing for signed-out visitors and 1-click Brazilian series onboarding for empty accounts.
 - **PWA Offline-First:** `manifest.webmanifest`, `sw.js` shell caching (bypassing `/api/` and `/__/`), and in-app install prompt.
 - **Financial Tracking:** Additive `coverPrice`/`issuePrices` fields powering BRL portfolio valuation and reading KPIs.
@@ -87,7 +101,7 @@ Desenvolvido com **Google Antigravity** utilizando o ecossistema **`wdk-pack`**:
 - **Hardened ISBN-10/13 & ISSN-977 Lookup:** Real checksum validation, magazine 2/5-digit add-on support, subtitle preservation, `AbortController` timeouts, and fixed React Hooks violations in camera scanner/profile modals.
 - **4 Milkfed Official Themes:** `Dark`, `Grafite Titânio`, `Light`, and `Bege Conforto` with WCAG AAA contrast tokens, `Inter` + `JetBrains Mono`, and `prefers-reduced-motion`.
 - **LGPD & Security:** Terms of Use & Privacy Policy, unchecked-by-default signup consent, JSON/CSV portability export, full account deletion, RS256 ID token verification, CORS allowlist, rate limiting, and **0 production `npm audit` vulnerabilities**.
-- **Automated Testing:** Vitest unit test suite (27/27 passing), `oxlint` (0 errors), and global `ErrorBoundary`.
+- **Automated Testing:** Vitest unit test suite (44/44 passing), `oxlint` (0 errors), and global `ErrorBoundary`.
 
 ### 🛠️ How to Run Locally
 ```bash
@@ -95,7 +109,7 @@ npm install
 npm --prefix frontend install
 npm run dev:frontend   # Dev server + /api/* middleware
 npm run lint           # oxlint (0 errors)
-npm run test           # Vitest (27/27 passed)
+npm run test           # Vitest (44/44 passed)
 npm run build          # Production Vite build
 ```
 

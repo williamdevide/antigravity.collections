@@ -1,4 +1,4 @@
-# 🔑 Guia Passo-a-Passo de Chaves & Credenciais — HQ Collections `v2.1.0`
+# 🔑 Guia Passo-a-Passo de Chaves & Credenciais — HQ Collections `v2.2.0`
 
 Este guia reúne os **links oficiais**, **custos/limites gratuitos** e o **passo a passo** para gerar cada chave opcional e comercial do **HQ Collections**.
 
@@ -20,6 +20,7 @@ Este guia reúne os **links oficiais**, **custos/limites gratuitos** e o **passo
 | `SERPER_API_KEY` | `.env` + Vercel | Opcional | 2.500 buscas grátis | Fallback Google Images Brasil |
 | `METRON_USERNAME` / `METRON_PASSWORD` | `.env` + Vercel | Opcional | Gratuito (com atribuição) | Capas oficiais de HQs EUA (Marvel/DC/Image) |
 | `ASAAS_API_KEY` / `ASAAS_WEBHOOK_TOKEN` / `ASAAS_ENV` | `.env` + Vercel | Para cobrar Pro | Sem mensalidade (taxa por venda) | Assinaturas Pix, Cartão, Boleto e NFS-e |
+| `FIREBASE_SERVICE_ACCOUNT_JSON` | `.env` + Vercel | Para webhook Pro | Gratuito (Firebase Admin/REST) | Grava status de assinatura no Firestore via servidor |
 | `VITE_AFFILIATE_AMAZON_TAG` | `frontend/.env` + Vercel | Monetização Free | Gratuito (~10% em HQs/livros) | Link afiliado Amazon Brasil |
 | `VITE_AFFILIATE_PANINI_ID` | `frontend/.env` + Vercel | Monetização Free | Gratuito (comissão por venda) | Link afiliado Panini Brasil (Awin) |
 | `VITE_AFFILIATE_SHOPEE_ID` | `frontend/.env` + Vercel | Monetização Free | Gratuito (3%+ comissão) | Link afiliado Shopee Brasil |
@@ -93,6 +94,31 @@ Este guia reúne os **links oficiais**, **custos/limites gratuitos** e o **passo
      - **Token de autenticação (`asaas-access-token`):** o mesmo valor de `ASAAS_WEBHOOK_TOKEN`
      - **Eventos:** `PAYMENT_CONFIRMED`, `PAYMENT_RECEIVED`, `PAYMENT_OVERDUE`, `SUBSCRIPTION_DELETED`
   6. Quando quiser cobrar de verdade: gere a chave no painel de **Produção**, troque `ASAAS_ENV=production` e atualize `VITE_BILLING_ENFORCE_LIMITS=true` na Vercel.
+
+### 6.1 `FIREBASE_SERVICE_ACCOUNT_JSON` (Persistência Server-Side do Webhook Asaas)
+- **Link oficial:** https://console.firebase.google.com/project/antigravitycollections/settings/serviceaccounts/adminsdk
+- **Por que é necessária:** permite que `/api/billing/webhook` atualize o plano/assinatura do usuário diretamente no Firestore pelo servidor, mesmo sem sessão do cliente aberta.
+- **Passo a passo:**
+  1. Acesse o link oficial acima (**Configurações do projeto → Contas de serviço → SDK Admin do Firebase**).
+  2. Clique em **Gerar nova chave privada** → confirme em **Gerar chave** para baixar o arquivo `.json`.
+  3. Converta o conteúdo do `.json` para **linha única** (JSON minificado) ou **Base64** (evita quebras de linha no `.env` e na Vercel):
+     - **Linha única (PowerShell):**
+       ```powershell
+       (Get-Content .\chave-firebase.json -Raw | ConvertFrom-Json | ConvertTo-Json -Compress)
+       ```
+     - **Base64 (PowerShell):**
+       ```powershell
+       [Convert]::ToBase64String([IO.File]::ReadAllBytes(".\chave-firebase.json"))
+       ```
+     - **Linha única (Node.js):**
+       ```powershell
+       node -e "console.log(JSON.stringify(JSON.parse(require('fs').readFileSync('chave-firebase.json','utf8'))))"
+       ```
+  4. Cole o resultado em `FIREBASE_SERVICE_ACCOUNT_JSON=` no arquivo `.env` local (apenas para testes locais de API) e na Vercel (**Project Settings → Environment Variables**).
+     - Se usar linha única no `.env`, envolva em aspas simples (`'...'`) ou escape adequadamente; em Base64, aspas duplas funcionam sem risco de escape.
+  5. Faça um **Redeploy** na Vercel após salvar a variável.
+
+> **⚠️ Aviso de Segurança:** esta chave concede acesso administrativo total ao projeto Firebase. **Nunca** commite o arquivo `.json` no Git (nem o cole em issues, chats ou código frontend `VITE_*`). Após copiar o valor para o `.env` e/ou Vercel, **exclua imediatamente o arquivo baixado da pasta `Downloads`** (e esvazie a Lixeira). Caso a chave vaze, revogue-a imediatamente no Google Cloud IAM e gere uma nova.
 
 ---
 

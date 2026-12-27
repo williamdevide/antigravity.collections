@@ -6,6 +6,10 @@
 
 import crypto from 'node:crypto';
 import { checkRateLimit, getClientIp } from '../_lib/security.js';
+import { isFirestoreAdminConfigured, upsertUserEntitlement } from '../_lib/firestoreAdmin.js';
+
+const UID_REGEX = /^[A-Za-z0-9_-]{6,128}$/;
+const ALLOWED_PLANS = new Set(['pro_monthly', 'pro_yearly']);
 
 const SUPPORTED_EVENTS = new Map([
   ['PAYMENT_CONFIRMED', 'active'],
@@ -17,10 +21,10 @@ const SUPPORTED_EVENTS = new Map([
 
 function isValidWebhookToken(provided, expected) {
   if (!provided || !expected) return false;
-  const a = Buffer.from(String(provided), 'utf8');
-  const b = Buffer.from(String(expected), 'utf8');
-  if (a.length !== b.length) return false;
-  return crypto.timingSafeEqual(a, b);
+  // Compara digests SHA-256 em tempo constante para não vazar o comprimento do token
+  const hashA = crypto.createHash('sha256').update(String(provided), 'utf8').digest();
+  const hashB = crypto.createHash('sha256').update(String(expected), 'utf8').digest();
+  return crypto.timingSafeEqual(hashA, hashB);
 }
 
 export default async function handler(req, res) {
@@ -49,24 +53,70 @@ export default async function handler(req, res) {
 
   const body = req.body && typeof req.body === 'object' ? req.body : {};
   const event = String(body.event || '').toUpperCase().trim();
+  const eventId = String(body.id || '').trim().slice(0, 120);
   const nextStatus = SUPPORTED_EVENTS.get(event) || 'ignored';
 
-  const rawRef = String(body.payment?.externalReference || body.subscription?.externalReference || '');
-  const [uid, planId] = rawRef ? rawRef.split(':') : ['', ''];
+  const rawRef = String(body.payment?.externalReference || body.subscription?.externalReference || '').trim();
+  const [rawUid = '', rawPlanId = ''] = rawRef ? rawRef.split(':') : ['', ''];
+  const uid = rawUid.trim();
+  const candidatePlan = rawPlanId.trim();
+  const planId = ALLOWED_PLANS.has(candidatePlan) ? candidatePlan : 'pro_monthly';
+  const hasUid = Boolean(uid);
+  const isValidUid = hasUid && UID_REGEX.test(uid);
+  const invalidUid = hasUid && !isValidUid;
 
-  // Log estruturado sem PII (sem e-mail, sem CPF, sem token)
+  let persisted = false;
+  let persistReason = null;
+  let writeFailedWhenConfigured = false;
+
+  if (isValidUid && nextStatus !== 'ignored') {
+    try {
+      const result = await upsertUserEntitlement(uid, {
+        plan: planId,
+        status: nextStatus,
+        provider: 'asaas',
+        subscriptionId: String(body.subscription?.id || body.payment?.subscription || '').slice(0, 80),
+        lastEvent: event,
+        lastEventId: eventId || undefined,
+        updatedAt: new Date().toISOString()
+      });
+      persisted = Boolean(result?.persisted);
+      persistReason = result?.reason || null;
+    } catch {
+      persisted = false;
+      persistReason = 'firestore-write-error';
+      writeFailedWhenConfigured = isFirestoreAdminConfigured();
+    }
+  }
+
+  // Log estruturado sem PII (sem e-mail, sem CPF, sem chave/token, sem erro bruto)
   console.log(JSON.stringify({
     service: 'hq-collections-billing-webhook',
     event,
     nextStatus,
-    hasUid: Boolean(uid),
-    planId: planId || null,
+    hasUid,
+    invalidUid,
+    planId: hasUid ? planId : null,
+    persisted,
+    persistReason,
     ts: new Date().toISOString()
   }));
+
+  // Se Service Account está configurada e a escrita falhou, retorna 503 para o Asaas reenviar
+  if (writeFailedWhenConfigured) {
+    return res.status(503).json({
+      received: false,
+      event,
+      status: nextStatus,
+      persisted: false,
+      error: 'Falha temporária ao persistir assinatura. Tente novamente.'
+    });
+  }
 
   return res.status(200).json({
     received: true,
     event,
-    status: nextStatus
+    status: nextStatus,
+    persisted
   });
 }

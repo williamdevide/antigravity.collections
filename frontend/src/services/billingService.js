@@ -83,7 +83,7 @@ function countOwnedIssues(comics = []) {
   }, 0);
 }
 
-export function getUserPlanStatus(user, comics = [], envOverride = null) {
+export function getUserPlanStatus(user, comics = [], envOverride = null, entitlement = null) {
   const env = envOverride || import.meta.env || {};
   const enforceLimits = String(env.VITE_BILLING_ENFORCE_LIMITS || 'false').toLowerCase() === 'true';
   const founders = getFounderEmails(env);
@@ -93,19 +93,30 @@ export function getUserPlanStatus(user, comics = [], envOverride = null) {
   const seriesCount = Array.isArray(comics) ? comics.length : 0;
   const issuesCount = countOwnedIssues(Array.isArray(comics) ? comics : []);
   const overFreeLimit = seriesCount > FREE_LIMITS.maxSeries || issuesCount > FREE_LIMITS.maxIssues;
-  const isPro = isFounder || !enforceLimits;
+  const hasActiveEntitlement = entitlement?.status === 'active';
+  const subscriptionStatus = entitlement?.status || (isFounder ? 'founder' : (!enforceLimits ? 'beta' : 'free'));
+
+  const planId = hasActiveEntitlement
+    ? (entitlement.plan || 'pro_monthly')
+    : (isFounder ? 'founder_pro' : (!enforceLimits ? 'beta_founder' : 'free'));
+  const planLabel = hasActiveEntitlement
+    ? (entitlement.plan === 'pro_yearly' ? 'Pro Anual' : 'Pro Mensal')
+    : (isFounder ? 'Pro Fundador' : (!enforceLimits ? 'Beta Fundador (Liberado)' : 'Grátis'));
+  const isPro = hasActiveEntitlement || isFounder || !enforceLimits;
+  const limitReached = hasActiveEntitlement ? false : (enforceLimits && !isFounder && overFreeLimit);
 
   return {
-    planId: isFounder ? 'founder_pro' : (!enforceLimits ? 'beta_founder' : 'free'),
-    planLabel: isFounder ? 'Pro Fundador' : (!enforceLimits ? 'Beta Fundador (Liberado)' : 'Grátis'),
+    planId,
+    planLabel,
     isFounder,
     isPro,
     enforceLimits,
+    subscriptionStatus,
     seriesCount,
     issuesCount,
     seriesPct: Math.min(100, Math.round((seriesCount / FREE_LIMITS.maxSeries) * 100)),
     issuesPct: Math.min(100, Math.round((issuesCount / FREE_LIMITS.maxIssues) * 100)),
-    limitReached: enforceLimits && !isFounder && overFreeLimit
+    limitReached
   };
 }
 
