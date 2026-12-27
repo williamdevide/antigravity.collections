@@ -171,6 +171,7 @@ export default function App() {
   const [detailedIsbn, setDetailedIsbn] = useState('');
   const [detailedCoverUrl, setDetailedCoverUrl] = useState(null);
   const [detailedAutoOwnedIssue, setDetailedAutoOwnedIssue] = useState(null);
+  const [detailedIsCompleted, setDetailedIsCompleted] = useState(false);
   const [isEnrichingDetailed, setIsEnrichingDetailed] = useState(false);
 
   // Recursos de Busca por ISBN e Escaneamento por Câmera
@@ -949,6 +950,7 @@ export default function App() {
     setDetailedStartFrom('1');
     setDetailedCoverUrl(null);
     setDetailedAutoOwnedIssue(null);
+    setDetailedIsCompleted(false);
     setIsbnInput('');
     setIsbnFeedback(null);
   };
@@ -1043,7 +1045,8 @@ export default function App() {
         ? Math.max(...comics.map(c => typeof c.position === 'number' ? c.position : 0)) + 1
         : 0;
 
-      const ownedIssueNum = detailedAutoOwnedIssue || (parsedStart > 1 ? parsedStart : null);
+      const isOneShotOrClosed = Boolean(detailedIsCompleted || detailedType === 'One-Shot');
+      const ownedIssueNum = detailedAutoOwnedIssue || (parsedStart > 1 ? parsedStart : (isOneShotOrClosed ? 1 : null));
       const initialOwned = ownedIssueNum ? [ownedIssueNum] : [];
       const initialStates = ownedIssueNum ? { [ownedIssueNum]: 'owned' } : {};
       const initialCovers = (ownedIssueNum && detailedCoverUrl) ? { [ownedIssueNum]: detailedCoverUrl } : {};
@@ -1069,8 +1072,8 @@ export default function App() {
         searchedIssues: {},
         issueTitles: {},
         position: nextPosition,
-        isCompleted: false,
-        completedUntil: null,
+        isCompleted: isOneShotOrClosed,
+        completedUntil: isOneShotOrClosed ? (ownedIssueNum || 1) : null,
         expandedChunks: [],
         createdAt: new Date().toISOString()
       };
@@ -1082,7 +1085,7 @@ export default function App() {
       scrollToComic(newComic.id);
 
       // Enriquecimento pós-criação usa SEMPRE patchComicFields (nunca sobrescreve alterações concorrentes!)
-      if (!newComic.startYear || !newComic.brazilPublisher || !newComic.mainHero || !newComic.synopsis) {
+      if (!newComic.startYear || !newComic.brazilPublisher || !newComic.mainHero || !newComic.synopsis || (!detailedCoverUrl && !newComic.issueCovers?.[1])) {
         fetchComicMetadataOnline(trimmed, newComic.publisher, newComic).then(async (meta) => {
           const f = meta?.fields || meta;
           if (!f) return;
@@ -1093,6 +1096,9 @@ export default function App() {
           if (!fresh.brazilPublisher && f.brazilPublisher) patch.brazilPublisher = f.brazilPublisher;
           if (!fresh.mainHero && f.mainHero) patch.mainHero = f.mainHero;
           if (!fresh.synopsis && f.synopsis) patch.synopsis = f.synopsis;
+          if (!fresh.issueCovers?.[1] && typeof f.coverUrl === 'string' && f.coverUrl.startsWith('https://')) {
+            patch.issueCovers = { ...(fresh.issueCovers || {}), 1: f.coverUrl };
+          }
 
           if (Object.keys(patch).length > 0) {
             const reSaved = await patchComicFields(newComic.id, patch);
@@ -1163,10 +1169,17 @@ export default function App() {
       if (data.type && COMIC_TYPES.includes(data.type)) {
         setDetailedType(data.type);
       }
+      const isOneShot = Boolean(data.isCompleted || data.type === 'One-Shot');
+      setDetailedIsCompleted(isOneShot);
+
+      const feedbackTags = [];
+      if (isOneShot) feedbackTags.push('One-Shot • Encerrada');
+      if (coverUrl) feedbackTags.push('com capa carregada');
+      const feedbackExtra = feedbackTags.length > 0 ? ` — ${feedbackTags.join(', ')}` : '';
 
       setIsbnFeedback({
         type: 'success',
-        message: `Localizada via ${data.source}: "${title}" (Edição #${issueNum}). Revise os campos abaixo e clique em "Cadastrar HQ" para confirmar.`
+        message: `Localizada via ${data.source}: "${title}" (Edição #${issueNum})${feedbackExtra}. Revise os campos abaixo e clique em "Cadastrar HQ" para confirmar.`
       });
     } catch (err) {
       if (requestId !== isbnRequestIdRef.current) return;
@@ -3610,7 +3623,11 @@ export default function App() {
                   <label className="text-xs font-semibold text-slate-300">Tipo</label>
                   <select
                     value={detailedType}
-                    onChange={(e) => setDetailedType(e.target.value)}
+                    onChange={(e) => {
+                      const nextType = e.target.value;
+                      setDetailedType(nextType);
+                      if (nextType === 'One-Shot') setDetailedIsCompleted(true);
+                    }}
                     className="w-full bg-slate-900 text-white px-3 py-2 rounded-xl border border-slate-700 text-xs focus:outline-none focus:border-indigo-500"
                   >
                     {COMIC_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
@@ -3628,6 +3645,25 @@ export default function App() {
                   </select>
                 </div>
               </div>
+
+              <label className="flex items-start gap-2.5 p-2.5 min-h-[42px] rounded-xl bg-slate-900/70 border border-slate-700/80 hover:border-indigo-500/50 cursor-pointer transition select-none">
+                <input
+                  type="checkbox"
+                  checked={detailedIsCompleted}
+                  onChange={(e) => setDetailedIsCompleted(e.target.checked)}
+                  className="mt-0.5 w-4 h-4 rounded border-slate-600 bg-slate-800 text-indigo-500 focus:ring-indigo-500 focus:ring-offset-slate-900 shrink-0"
+                />
+                <span className="flex flex-col min-w-0">
+                  <span className="text-xs font-semibold text-slate-200 leading-tight">
+                    Volume Único / Coleção Encerrada
+                  </span>
+                  {detailedIsCompleted && detailedType === 'One-Shot' && (
+                    <span className="text-[10px] text-emerald-400 mt-0.5">
+                      Marca a edição #01 como completa
+                    </span>
+                  )}
+                </span>
+              </label>
 
               <div className="space-y-1">
                 <label className="text-xs font-semibold text-slate-300 flex items-center justify-between">
@@ -3703,7 +3739,7 @@ export default function App() {
                     <span className="text-emerald-400 font-bold flex items-center gap-1">
                       <Check className="w-3 h-3 stroke-[3]" /> Capa Localizada via ISBN
                     </span>
-                    <p className="text-slate-400 text-[10px] truncate">Será salva na edição #{detailedStartFrom || '1'}</p>
+                    <p className="text-slate-400 text-[10px] truncate">Será salva na edição #{detailedAutoOwnedIssue || detailedStartFrom || '1'}</p>
                   </div>
                 </div>
               )}

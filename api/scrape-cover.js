@@ -116,7 +116,16 @@ const TITLE_MAP = {
   'pato donald': 'Donald Duck',
   'ataque dos titas': 'Attack on Titan',
   'cavaleiros do zodiaco': 'Saint Seiya',
-  'diario de uma apotecaria': 'The Apothecary Diaries'
+  'diario de uma apotecaria': 'The Apothecary Diaries',
+
+  // Graphic Novels Clássicas
+  'o hobbit': 'The Hobbit',
+  'o hobbit em quadrinhos': 'The Hobbit',
+  'nova york a vida na grande cidade': 'New York: The Big City',
+  'v de vinganca': 'V for Vendetta',
+  'um contrato com deus': 'A Contract with God',
+  'watchmen': 'Watchmen',
+  'sin city': 'Sin City'
 };
 
 const DYNAMIC_TITLE_CACHE = new Map();
@@ -201,6 +210,7 @@ async function resolveEnglishTitle(title) {
 const TITLE_STOP_WORDS = new Set([
   'star', 'wars', 'starwars', 'the', 'hq', 'revista', 'livro', 'edicao',
   'especial', 'volume', 'comic', 'comics', 'marvel', 'dc', 'manga',
+  'quadrinhos', 'graphic', 'novel', 'unico',
   'de', 'da', 'do', 'das', 'dos', 'a', 'o', 'as', 'os', 'e', 'em', 'para', 'com'
 ]);
 
@@ -363,6 +373,7 @@ export function scoreCandidate(candidate, cleanTitle, issueNum, prefSeries = nul
   if (normHero && normCandidate.includes(normHero)) score += 160000;
   if (normIssueTitle && normIssueTitle.length >= 3 && normCandidate.includes(normIssueTitle)) score += 280000;
   if (!Number.isNaN(targetYear) && targetYear >= 1950 && candidate.year === targetYear) score += 220000;
+  if (candidate.authorMatch === true) score += 240000;
 
   // Penalização severa para capas variantes / textless / placeholders / contracapas
   const candPlusUrl = `${normCandidate} ${urlLower}`;
@@ -721,6 +732,116 @@ async function searchGoogleBooksCovers(title, issueNum, rejectedUrls = []) {
   }
 }
 
+function matchesOpenLibraryAuthor(docAuthors, targetAuthor) {
+  const normTarget = normalizeText(targetAuthor);
+  if (!normTarget || !Array.isArray(docAuthors) || docAuthors.length === 0) return false;
+  const targetTokens = normTarget.split(/[^a-z0-9]+/).filter(w => w.length >= 3);
+  const lastToken = targetTokens[targetTokens.length - 1] || '';
+  return docAuthors.some(name => {
+    const normName = normalizeText(name);
+    if (!normName) return false;
+    if (normName.includes(normTarget) || normTarget.includes(normName)) return true;
+    if (targetTokens.length > 0 && targetTokens.every(t => normName.includes(t))) return true;
+    if (lastToken.length >= 4 && normName.includes(lastToken)) return true;
+    return false;
+  });
+}
+
+function cleanGraphicNovelTitle(title = '') {
+  return String(title || '')
+    .split(':')[0]
+    .replace(/\b(em\s+quadrinhos|graphic\s+novel)\b/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * 6b. Open Library Search API (graphic novels clássicas, edições internacionais e volumes únicos)
+ */
+export async function searchOpenLibraryCovers(title, issueNum, author = '', rejectedUrls = []) {
+  const cleanTitle = String(title || '').trim();
+  const cleanAuthor = String(author || '').trim();
+  const num = parseInt(issueNum, 10);
+  if (!cleanTitle || Number.isNaN(num)) return [];
+
+  const shortTitle = cleanGraphicNovelTitle(cleanTitle);
+  const engTitle = await resolveEnglishTitle(cleanTitle);
+
+  const queries = Array.from(new Set([
+    cleanAuthor ? `${cleanTitle} ${cleanAuthor}` : cleanTitle,
+    shortTitle ? (cleanAuthor ? `${shortTitle} ${cleanAuthor}` : shortTitle) : '',
+    engTitle && normalizeText(engTitle) !== normalizeText(cleanTitle)
+      ? (cleanAuthor ? `${engTitle} ${cleanAuthor}` : engTitle)
+      : ''
+  ].filter(Boolean))).slice(0, 3);
+
+  const fetchQuery = async (q) => {
+    try {
+      const controller = new AbortController();
+      const tid = setTimeout(() => controller.abort(), 3200);
+      const res = await fetch(
+        `https://openlibrary.org/search.json?q=${encodeURIComponent(q)}&limit=6`,
+        {
+          signal: controller.signal,
+          headers: { 'User-Agent': 'HQCollections/2.3 (https://milkfed.dev)' }
+        }
+      );
+      clearTimeout(tid);
+      if (!res.ok) return [];
+      const data = await res.json();
+      const found = [];
+
+      for (const doc of (data?.docs || [])) {
+        if (!doc?.cover_i) continue;
+        const docTitle = String(doc.title || '').trim();
+        if (!docTitle) continue;
+
+        const normDocTitle = normalizeText(docTitle);
+        if (SUBSCRIPTION_OR_KIT_RE.test(normDocTitle) || SUBSCRIPTION_PROMO_RE.test(normDocTitle)) continue;
+
+        const matchesExact = matchIssueNumber(docTitle, cleanTitle, num);
+        const matchesLooseOneShot = num === 1 && (
+          (shortTitle && titleMatchesComic(normDocTitle, shortTitle)) ||
+          (engTitle && normalizeText(engTitle) !== normalizeText(cleanTitle) && titleMatchesComic(normDocTitle, engTitle))
+        );
+        if (!matchesExact && !matchesLooseOneShot) continue;
+
+        const coverId = String(doc?.cover_i ?? '').trim();
+        if (!/^\d+$/.test(coverId)) continue;
+        const coverUrl = `https://covers.openlibrary.org/b/id/${coverId}-L.jpg`;
+        if (rejectedUrls.includes(coverUrl)) continue;
+
+        found.push({
+          title: docTitle,
+          coverUrl,
+          year: doc.first_publish_year || 2015,
+          source: 'Open Library',
+          authorMatch: cleanAuthor ? matchesOpenLibraryAuthor(doc.author_name, cleanAuthor) : false
+        });
+      }
+      return found;
+    } catch {
+      return [];
+    }
+  };
+
+  const results = await Promise.allSettled(queries.map(fetchQuery));
+  const seen = new Set();
+  const all = [];
+  for (const r of results) {
+    if (r.status === 'fulfilled') {
+      for (const item of r.value) {
+        if (!seen.has(item.coverUrl)) {
+          seen.add(item.coverUrl);
+          all.push(item);
+        }
+      }
+    }
+  }
+  all.sort((a, b) => scoreCandidate(b, cleanTitle, num) - scoreCandidate(a, cleanTitle, num));
+  return all;
+}
+
 /**
  * 7. Multi-Wiki Fandom (limitado às 2 wikis mais relevantes)
  */
@@ -856,6 +977,7 @@ export default async function handler(req, res) {
   const publisher = sanitizeQueryText(params.publisher, 80);
   const brazilPub = sanitizeQueryText(params.brazilPub, 80);
   const hero = sanitizeQueryText(params.hero, 80);
+  const author = sanitizeQueryText(params.author, 100);
   const issueTitle = sanitizeQueryText(params.issueTitle, 120);
   const startYear = sanitizeQueryText(params.startYear, 10);
   const prefSource = sanitizeQueryText(params.prefSource, 80);
@@ -876,7 +998,7 @@ export default async function handler(req, res) {
   } : null;
   const extraMeta = { hero, issueTitle, startYear };
 
-  const cacheKey = `${title.toLowerCase()}|${issueNum}|${publisher}|${brazilPub}|${hero}|${issueTitle}|${startYear}|${returnAll}`;
+  const cacheKey = `${title.toLowerCase()}|${issueNum}|${publisher}|${brazilPub}|${hero}|${author.toLowerCase()}|${issueTitle}|${startYear}|${returnAll}`;
   const cached = (!forceRefresh && rejectedUrls.length === 0) ? getCachedCoverResult(cacheKey) : null;
   if (cached) {
     return res.json(cached);
@@ -890,7 +1012,8 @@ export default async function handler(req, res) {
       searchBraveImages(title, issueNum, brazilPub, rejectedUrls),
       searchSerperImages(title, issueNum, brazilPub, rejectedUrls),
       searchFandom(title, issueNum, publisher, rejectedUrls, prefSeries, extraMeta),
-      searchGoogleBooksCovers(title, issueNum, rejectedUrls)
+      searchGoogleBooksCovers(title, issueNum, rejectedUrls),
+      searchOpenLibraryCovers(title, issueNum, author, rejectedUrls)
     ];
 
     const settled = await Promise.allSettled(tasks);

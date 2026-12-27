@@ -41,10 +41,81 @@ function extractYear(raw) {
 }
 
 function getTitleSignificantWords(title = '') {
-  const stopWords = new Set(['the', 'hq', 'revista', 'livro', 'edicao', 'especial', 'volume', 'de', 'da', 'do', 'das', 'dos', 'a', 'o', 'as', 'os', 'e', 'em', 'para', 'com', 'star', 'wars']);
+  const stopWords = new Set(['the', 'hq', 'revista', 'livro', 'edicao', 'especial', 'volume', 'quadrinhos', 'graphic', 'novel', 'unico', 'de', 'da', 'do', 'das', 'dos', 'a', 'o', 'as', 'os', 'e', 'em', 'para', 'com', 'star', 'wars']);
   return normalizeStr(title)
     .split(/[^a-z0-9]+/)
     .filter(w => w.length >= 3 && !stopWords.has(w));
+}
+
+function sanitizeAuthors(rawAuthors) {
+  if (!Array.isArray(rawAuthors)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const item of rawAuthors) {
+    const raw = typeof item === 'string' ? item : (item && typeof item.name === 'string' ? item.name : '');
+    const clean = String(raw).replace(/\s+/g, ' ').trim().slice(0, 120);
+    if (!clean) continue;
+    const key = normalizeStr(clean);
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(clean);
+    }
+    if (out.length >= 10) break;
+  }
+  return out;
+}
+
+function parsePageCount(raw) {
+  const n = parseInt(raw, 10);
+  return (!Number.isNaN(n) && n > 0 && n <= 10000) ? n : null;
+}
+
+function formatPrimaryAuthor(authors) {
+  if (!Array.isArray(authors) || authors.length === 0) return '';
+  const genericRe = /^(varios(\s+autores)?|diversos(\s+autores)?|desconhecido|autor\s+desconhecido|anonimo|sem\s+autor|n\/a|equipe|editorial|editora|redacao|staff)$/i;
+  const roleOnlyRe = /\b(tradutor(?:a)?|traducao|revisao|revisor(?:a)?|diagramacao|capa|prefacio|posfacio|org\.?|organizador(?:a)?)\b/i;
+  const lowercaseParticles = new Set(['de', 'da', 'do', 'das', 'dos', 'e', 'van', 'von']);
+
+  const toProperCase = (str) => {
+    const letters = str.replace(/[^a-zA-ZÀ-ÿ]/g, '');
+    if (!letters || letters !== letters.toUpperCase()) return str;
+    return str
+      .toLowerCase()
+      .split(/(\s+)/)
+      .map((part, idx) => {
+        if (/^\s+$/.test(part)) return part;
+        if (idx > 0 && lowercaseParticles.has(part)) return part;
+        if (/^([a-z]\.)+$/.test(part)) return part.toUpperCase();
+        return part.charAt(0).toUpperCase() + part.slice(1);
+      })
+      .join('');
+  };
+
+  for (const raw of authors) {
+    if (typeof raw !== 'string') continue;
+    let cleaned = raw
+      .replace(/\s*\([^)]*\)\s*/g, ' ')
+      .replace(/\b(autor(?:a)?|roteiro|roteirista|texto|desenhos?|arte|ilustrador(?:a)?|ilustracoes|colorista|arte-final|tradutor(?:a)?|traducao|org\.?|organizador(?:a)?)\s*[:\-]\s*/gi, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    if (!cleaned) continue;
+    const norm = normalizeStr(cleaned);
+    if (genericRe.test(norm)) continue;
+    if (roleOnlyRe.test(norm) && authors.length > 1) continue;
+
+    // Converte "SOBRENOME, NOME" -> "Nome Sobrenome"
+    const commaParts = cleaned.split(',').map(p => p.trim()).filter(Boolean);
+    if (commaParts.length === 2 && !roleOnlyRe.test(normalizeStr(commaParts[1]))) {
+      cleaned = `${commaParts[1]} ${commaParts[0]}`;
+    }
+
+    cleaned = toProperCase(cleaned).replace(/\s+/g, ' ').trim();
+    if (cleaned.length >= 2 && !genericRe.test(normalizeStr(cleaned))) {
+      return cleaned.slice(0, 80);
+    }
+  }
+  return '';
 }
 
 function textMatchesTitle(text = '', title = '') {
@@ -84,10 +155,38 @@ function inferHeroFromText(text = '') {
     { name: 'Naruto', match: ['naruto', 'boruto', 'sasuke'] },
     { name: 'One Piece', match: ['one piece', 'luffy', 'zoro'] },
     { name: 'Dragon Ball', match: ['dragon ball', 'goku', 'vegeta'] },
-    { name: 'Berserk', match: ['berserk', 'guts', 'griffith'] }
+    { name: 'Berserk', match: ['berserk', 'guts', 'griffith'] },
+    { name: 'Terra-Média', match: ['terra-media', 'terra media', 'middle-earth', 'hobbit', 'senhor dos aneis', 'lord of the rings', 'silmarillion', 'tolkien', 'bilbo', 'frodo', 'gandalf'] },
+    { name: 'Will Eisner', match: ['will eisner', 'the spirit', 'um contrato com deus', 'contract with god', 'nova york: a vida na grande cidade', 'new york: the big city'] },
+    { name: 'Sin City', match: ['sin city'] },
+    { name: 'Watchmen', match: ['watchmen', 'rorschach', 'dr. manhattan', 'dr manhattan'] },
+    { name: 'V de Vingança', match: ['v de vinganca', 'v for vendetta'] },
+    { name: 'Maus', match: ['maus', 'art spiegelman'] },
+    { name: 'Persépolis', match: ['persepolis', 'marjane satrapi'] },
+    { name: 'Asterix', match: ['asterix', 'obelix'] },
+    { name: 'Tintim', match: ['tintim', 'tintin', 'milu'] },
+    { name: 'Mafalda', match: ['mafalda', 'quino'] },
+    { name: 'Calvin e Haroldo', match: ['calvin e haroldo', 'calvin and hobbes', 'bill watterson'] },
+    { name: 'Conan', match: ['conan', 'cimmeria', 'cimerio'] },
+    { name: 'The Walking Dead', match: ['the walking dead', 'mortos-vivos', 'rick grimes'] },
+    { name: 'Invencível', match: ['invencivel', 'invincible', 'mark grayson'] },
+    { name: 'Juiz Dredd', match: ['juiz dredd', 'judge dredd'] },
+    { name: 'Scott Pilgrim', match: ['scott pilgrim'] },
+    { name: 'Peanuts', match: ['peanuts', 'snoopy', 'charlie brown'] },
+    { name: 'Cavaleiros do Zodíaco', match: ['cavaleiros do zodiaco', 'saint seiya', 'seiya'] },
+    { name: 'Fullmetal Alchemist', match: ['fullmetal alchemist', 'edward elric', 'alphonse elric'] },
+    { name: 'Death Note', match: ['death note', 'light yagami', 'ryuk'] },
+    { name: 'Vagabond', match: ['vagabond', 'miyamoto musashi'] },
+    { name: 'Junji Ito', match: ['junji ito', 'uzumaki', 'tomie', 'gyo'] }
   ];
   for (const h of heroes) {
-    if (h.match.some(m => t.includes(m))) return h.name;
+    if (h.match.some(m => {
+      if (m.length <= 4) {
+        const escaped = m.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        return new RegExp(`\\b${escaped}\\b`).test(t);
+      }
+      return t.includes(m);
+    })) return h.name;
   }
   return '';
 }
@@ -109,7 +208,26 @@ function inferBrazilPublisherFromText(text = '') {
     { regex: /\bebal\b/i, name: 'Ebal' },
     { regex: /\baleph\b/i, name: 'Aleph' },
     { regex: /\bsalvat\b/i, name: 'Salvat' },
-    { regex: /\beaglemoss\b/i, name: 'Eaglemoss' }
+    { regex: /\beaglemoss\b/i, name: 'Eaglemoss' },
+    { regex: /\bharper\s*collins(?:\s+brasil)?\b/i, name: 'HarperCollins' },
+    { regex: /\bquadrinhos\s+na\s+cia\b/i, name: 'Quadrinhos na Cia' },
+    { regex: /\bcompanhia\s+das\s+letras\b|\bcia\.?\s+das\s+letras\b/i, name: 'Companhia das Letras' },
+    { regex: /\bintr[ií]nseca\b/i, name: 'Intrínseca' },
+    { regex: /\b(?:editora\s+)?nemo\b/i, name: 'Nemo' },
+    { regex: /\b(?:editora\s+)?veneta\b/i, name: 'Veneta' },
+    { regex: /\bzarabatana(?:\s+books)?\b/i, name: 'Zarabatana' },
+    { regex: /\bl\s*&\s*pm(?:\s+editores|\s+pocket)?\b/i, name: 'L&PM' },
+    { regex: /\bwmf\s+martins\s+fontes\b/i, name: 'WMF Martins Fontes' },
+    { regex: /\bmartins\s+fontes\b/i, name: 'Martins Fontes' },
+    { regex: /\b(?:editora\s+)?mino\b/i, name: 'Mino' },
+    { regex: /\bfigura(?:\s+editora)?\b/i, name: 'Figura' },
+    { regex: /\bskript(?:\s+editora)?\b/i, name: 'Skript' },
+    { regex: /\b(?:editora\s+)?draco\b/i, name: 'Draco' },
+    { regex: /\b(?:editora|grupo)\s+record\b|\brecord\b/i, name: 'Record' },
+    { regex: /\b(?:editora\s+)?rocco\b/i, name: 'Rocco' },
+    { regex: /\bsuma(?:\s+de\s+letras)?\b/i, name: 'Suma' },
+    { regex: /\btodavia\b/i, name: 'Todavia' },
+    { regex: /\b(?:editora\s+)?globo(?:\s+livros)?\b/i, name: 'Globo' }
   ];
   for (const k of known) {
     if (k.regex.test(text)) return k.name;
@@ -143,12 +261,16 @@ async function fetchBrasilAPIByISBN(isbn = '') {
     const data = await res.json();
     const fullTitle = [data.title, data.subtitle].filter(Boolean).join(': ').trim();
     const coverUrl = data.cover_url && String(data.cover_url).startsWith('https://') ? data.cover_url : '';
+    const authors = sanitizeAuthors(data.authors);
+    const pageCount = parsePageCount(data.page_count);
     return {
       title: fullTitle || '',
       synopsis: (data.synopsis || '').trim().slice(0, 4000),
       brazilPublisher: inferBrazilPublisherFromText(data.publisher || '') || (data.publisher || '').trim().slice(0, 80),
       startYear: data.year ? extractYear(data.year) : '',
       mainHero: inferHeroFromText(`${fullTitle} ${data.synopsis || ''}`),
+      authors,
+      pageCount,
       coverUrl,
       sources: {
         title: 'BrasilAPI ISBN',
@@ -156,6 +278,8 @@ async function fetchBrasilAPIByISBN(isbn = '') {
         brazilPublisher: 'BrasilAPI ISBN',
         startYear: 'BrasilAPI ISBN',
         mainHero: 'BrasilAPI ISBN',
+        authors: 'BrasilAPI ISBN',
+        pageCount: 'BrasilAPI ISBN',
         coverUrl: 'BrasilAPI ISBN'
       }
     };
@@ -183,7 +307,12 @@ async function fetchGoogleBooksByISBN(isbn = '') {
     if (!info) return null;
     const fullTitle = [info.title, info.subtitle].filter(Boolean).join(': ').trim();
     let coverUrl = info.imageLinks?.thumbnail || info.imageLinks?.smallThumbnail || '';
-    if (coverUrl) coverUrl = coverUrl.replace('http://', 'https://').replace('&edge=curl', '');
+    if (coverUrl) {
+      coverUrl = coverUrl.replace(/^http:\/\//i, 'https://').replace('&edge=curl', '');
+      if (!coverUrl.startsWith('https://')) coverUrl = '';
+    }
+    const authors = sanitizeAuthors(info.authors);
+    const pageCount = parsePageCount(info.pageCount);
 
     return {
       title: fullTitle,
@@ -191,6 +320,8 @@ async function fetchGoogleBooksByISBN(isbn = '') {
       brazilPublisher: inferBrazilPublisherFromText(info.publisher || '') || (info.publisher || '').trim().slice(0, 80),
       startYear: extractYear(info.publishedDate),
       mainHero: inferHeroFromText(`${fullTitle} ${info.description || ''}`),
+      authors,
+      pageCount,
       coverUrl,
       sources: {
         title: 'Google Books',
@@ -198,6 +329,8 @@ async function fetchGoogleBooksByISBN(isbn = '') {
         brazilPublisher: 'Google Books',
         startYear: 'Google Books',
         mainHero: 'Google Books',
+        authors: 'Google Books',
+        pageCount: 'Google Books',
         coverUrl: 'Google Books'
       }
     };
@@ -227,6 +360,8 @@ async function fetchOpenLibraryByISBN(isbn = '') {
     const pub = book.publishers?.[0]?.name || '';
     const rawDesc = typeof book.excerpts?.[0]?.text === 'string' ? book.excerpts[0].text : '';
     const coverUrl = book.cover?.large || book.cover?.medium || '';
+    const authors = sanitizeAuthors(book.authors);
+    const pageCount = parsePageCount(book.number_of_pages);
 
     return {
       title: fullTitle,
@@ -235,6 +370,8 @@ async function fetchOpenLibraryByISBN(isbn = '') {
       // Corrige bug antigo: usa regex de ano em vez de remover não-dígitos ("May 15, 2022" -> "2022")
       startYear: extractYear(book.publish_date),
       mainHero: inferHeroFromText(`${fullTitle} ${rawDesc}`),
+      authors,
+      pageCount,
       coverUrl: coverUrl && coverUrl.startsWith('https://') ? coverUrl : '',
       sources: {
         title: 'Open Library',
@@ -242,6 +379,8 @@ async function fetchOpenLibraryByISBN(isbn = '') {
         brazilPublisher: 'Open Library',
         startYear: 'Open Library',
         mainHero: 'Open Library',
+        authors: 'Open Library',
+        pageCount: 'Open Library',
         coverUrl: 'Open Library'
       }
     };
@@ -470,6 +609,78 @@ async function fetchStrictWikipediaPT(cleanTitle) {
   return result;
 }
 
+async function fetchOpenLibraryCoverFallback(isbnLookupCode = '', effectiveTitle = '', primaryAuthor = '') {
+  const cleanTitle = String(effectiveTitle || '').trim();
+  const shortTitle = cleanTitle
+    .split(':')[0]
+    .replace(/\b(em\s+quadrinhos|graphic\s+novel)\b/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  const checkIsbnHead = async () => {
+    if (!isbnLookupCode) return '';
+    const url = `https://covers.openlibrary.org/b/isbn/${encodeURIComponent(isbnLookupCode)}-L.jpg?default=false`;
+    try {
+      const controller = new AbortController();
+      const tid = setTimeout(() => controller.abort(), 3200);
+      const res = await fetch(url, {
+        method: 'HEAD',
+        signal: controller.signal,
+        headers: { 'User-Agent': 'HQCollections/2.3 (https://milkfed.dev)' }
+      });
+      clearTimeout(tid);
+      return res.status === 200 ? url : '';
+    } catch {
+      return '';
+    }
+  };
+
+  const searchByQuery = async (q) => {
+    if (!q) return '';
+    try {
+      const controller = new AbortController();
+      const tid = setTimeout(() => controller.abort(), 3200);
+      const res = await fetch(`https://openlibrary.org/search.json?q=${encodeURIComponent(q)}&limit=5`, {
+        signal: controller.signal,
+        headers: { 'User-Agent': 'HQCollections/2.3 (https://milkfed.dev)' }
+      });
+      clearTimeout(tid);
+      if (!res.ok) return '';
+      const data = await res.json();
+      for (const doc of (data?.docs || [])) {
+        const coverId = String(doc?.cover_i ?? '').trim();
+        if (!/^\d+$/.test(coverId) || !doc?.title) continue;
+        const matches = textMatchesTitle(doc.title, cleanTitle) || (shortTitle && textMatchesTitle(doc.title, shortTitle));
+        if (!matches) continue;
+        return `https://covers.openlibrary.org/b/id/${coverId}-L.jpg`;
+      }
+      return '';
+    } catch {
+      return '';
+    }
+  };
+
+  const searchQueries = Array.from(new Set([
+    cleanTitle ? (primaryAuthor ? `${cleanTitle} ${primaryAuthor}` : cleanTitle) : '',
+    shortTitle ? (primaryAuthor ? `${shortTitle} ${primaryAuthor}` : shortTitle) : ''
+  ].filter(Boolean)));
+
+  const [headRes, ...searchResList] = await Promise.allSettled([
+    checkIsbnHead(),
+    ...searchQueries.map(searchByQuery)
+  ]);
+
+  if (headRes.status === 'fulfilled' && headRes.value) {
+    return { coverUrl: headRes.value, source: 'Open Library (ISBN)' };
+  }
+  for (const sr of searchResList) {
+    if (sr.status === 'fulfilled' && sr.value) {
+      return { coverUrl: sr.value, source: 'Open Library' };
+    }
+  }
+  return null;
+}
+
 export async function enrichComicMetadata({ title = '', publisher = '', isbn = '', startYear = '', brazilPub = '', mainHero = '', synopsis = '', coverPrice = '' }) {
   const cleanTitle = sanitizeQueryText(title, 150);
   const cleanIsbn = String(isbn || '').replace(/[^0-9X]/gi, '').trim().slice(0, 18);
@@ -501,7 +712,7 @@ export async function enrichComicMetadata({ title = '', publisher = '', isbn = '
       .map(r => (r.status === 'fulfilled' ? r.value : null))
       .filter(Boolean);
 
-    const pool = { title: '', synopsis: '', startYear: '', brazilPublisher: '', mainHero: '', publisher: '', isbn: '', coverPrice: null, coverUrl: '', sources: {} };
+    const pool = { title: '', synopsis: '', startYear: '', brazilPublisher: '', mainHero: '', publisher: '', isbn: '', authors: [], pageCount: null, coverPrice: null, coverUrl: '', sources: {} };
 
     for (const src of orderedSources) {
       if (!pool.title && src.title) { pool.title = src.title; pool.sources.title = src.sources?.title || 'API'; }
@@ -511,6 +722,14 @@ export async function enrichComicMetadata({ title = '', publisher = '', isbn = '
       if (!pool.mainHero && src.mainHero) { pool.mainHero = src.mainHero; pool.sources.mainHero = src.sources?.mainHero || 'API'; }
       if (!pool.publisher && src.publisher) { pool.publisher = src.publisher; pool.sources.publisher = src.sources?.publisher || 'API'; }
       if (!pool.isbn && src.isbn) { pool.isbn = src.isbn; pool.sources.isbn = src.sources?.isbn || 'API'; }
+      if (pool.authors.length === 0 && Array.isArray(src.authors) && src.authors.length > 0) {
+        pool.authors = src.authors;
+        pool.sources.authors = src.sources?.authors || 'API';
+      }
+      if (pool.pageCount === null && typeof src.pageCount === 'number' && src.pageCount > 0) {
+        pool.pageCount = src.pageCount;
+        pool.sources.pageCount = src.sources?.pageCount || 'API';
+      }
       if (pool.coverPrice === null && typeof src.coverPrice === 'number' && src.coverPrice > 0) {
         pool.coverPrice = src.coverPrice;
         pool.sources.coverPrice = src.sources?.coverPrice || 'API';
@@ -519,6 +738,7 @@ export async function enrichComicMetadata({ title = '', publisher = '', isbn = '
     }
 
     const effectiveTitle = cleanTitle || pool.title;
+    const primaryAuthor = formatPrimaryAuthor(pool.authors);
     if (!pool.mainHero && effectiveTitle) {
       const h = inferHeroFromText(`${effectiveTitle} ${pool.synopsis}`);
       if (h) {
@@ -526,11 +746,22 @@ export async function enrichComicMetadata({ title = '', publisher = '', isbn = '
         pool.sources.mainHero = 'Análise de Título';
       }
     }
+    if (!pool.mainHero && primaryAuthor) {
+      pool.mainHero = primaryAuthor;
+      pool.sources.mainHero = 'Autor Principal';
+    }
     if (!pool.publisher) {
       const inferredOrigPub = inferOriginalPublisherFromText(`${effectiveTitle} ${pool.synopsis} ${publisher}`);
       if (inferredOrigPub) {
         pool.publisher = inferredOrigPub;
         pool.sources.publisher = 'Catálogo HQ';
+      }
+    }
+    if (!pool.coverUrl && effectiveTitle) {
+      const olCover = await fetchOpenLibraryCoverFallback(isbnLookupCode, effectiveTitle, primaryAuthor);
+      if (olCover?.coverUrl) {
+        pool.coverUrl = olCover.coverUrl;
+        pool.sources.coverUrl = olCover.source;
       }
     }
 
@@ -572,6 +803,14 @@ export async function enrichComicMetadata({ title = '', publisher = '', isbn = '
   if (!cleanIsbn && cachedPool.isbn) {
     fields.isbn = cachedPool.isbn;
     sources.isbn = cachedPool.sources.isbn;
+  }
+  if (Array.isArray(cachedPool.authors) && cachedPool.authors.length > 0) {
+    fields.authors = cachedPool.authors;
+    sources.authors = cachedPool.sources.authors;
+  }
+  if (typeof cachedPool.pageCount === 'number' && cachedPool.pageCount > 0) {
+    fields.pageCount = cachedPool.pageCount;
+    sources.pageCount = cachedPool.sources.pageCount;
   }
   if (!String(coverPrice ?? '').trim() && typeof cachedPool.coverPrice === 'number' && cachedPool.coverPrice > 0) {
     fields.coverPrice = cachedPool.coverPrice;

@@ -2,6 +2,19 @@
 
 Todas as mudanças notáveis do **HQ Collections** são documentadas neste arquivo seguindo o formato [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [2.3.0] - 2026-12-27
+
+### Added
+- **Cascata Inteligente de Herói / Grupo Principal (`comicTaxonomy.js`, `isbnService.js`, `api/enrich-comic.js`):** 23 novos universos literários/graphic novels (`Terra-Média`, `Will Eisner`, `Sin City`, `Watchmen`, `V de Vingança`, `Maus`, `Persépolis`, `Asterix`, `Tintim`, `Mafalda`, `Calvin e Haroldo`, `Conan`, `The Walking Dead`, `Invencível`, `Juiz Dredd`, `Scott Pilgrim`, `Garfield`, `Peanuts`, `Cavaleiros do Zodíaco`, `Fullmetal Alchemist`, `Death Note`, `Vagabond`, `Junji Ito`) + fallback automático para **Autor principal formatado** (`SOBRENOME, NOME` → `Nome Sobrenome`) e **Título curto da obra** (nunca fica vazio).
+- **Editoras BR expandidas:** 19 novas editoras de graphic novels (`HarperCollins`, `Quadrinhos na Cia`, `Companhia das Letras`, `Intrínseca`, `Nemo`, `Veneta`, `Zarabatana`, `L&PM`, `WMF Martins Fontes`, `Martins Fontes`, `Mino`, `Figura`, `Skript`, `Draco`, `Record`, `Rocco`, `Suma`, `Todavia`, `Globo`).
+- **Auto-detecção de `One-Shot` e Encerramento Automático (`App.jsx`, `BatchIsbnModal.jsx`, `collectionImport.js`):** ISBN-10/13 sem número de volume agora vira **`One-Shot`** com toggle **"Volume Único / Coleção Encerrada"** marcado (`isCompleted: true`, `completedUntil: 1`, edição `#01` Tenho), exibindo badge e miniatura de capa também no Scanner em Lote.
+- **Busca Automática de Capa no ISBN (`api/scrape-cover.js`, `api/enrich-comic.js`, `isbnService.js`):** quando o ISBN retorna sem capa, dispara automaticamente em paralelo `/api/scrape-cover` (novo `searchOpenLibraryCovers` com título limpo/traduzido e `authorMatch`) e fallback direto `HEAD covers.openlibrary.org/b/isbn/...` + `openlibrary.org/search.json`.
+
+### Changed
+- `api/scrape-cover.js`: expandido `TITLE_MAP` com graphic novels clássicas PT-BR→EN e adicionadas `quadrinhos`, `graphic`, `novel`, `unico` em `TITLE_STOP_WORDS`.
+- `api/enrich-comic.js`: extração e exposição de `authors` e `pageCount` em BrasilAPI, Google Books e Open Library.
+- `frontend/src/__tests__/isbnService.test.js`: 9 novos testes cobrindo *O Hobbit em quadrinhos*, *Decorum*, *Nova York: A Vida na Grande Cidade*, fallback de título curto e séries numeradas (**57/57 testes passando**).
+
 ## [2.2.1] - 2026-12-27
 
 ### Fixed

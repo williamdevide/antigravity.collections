@@ -1,5 +1,5 @@
-/* HQ Collections — Service Worker PWA Offline-First v2.2.1 */
-const CACHE_NAME = 'hq-collections-shell-v2.2.1';
+/* HQ Collections — Service Worker PWA Offline-First v2.3.0 */
+const CACHE_NAME = 'hq-collections-shell-v2.3.0';
 const SHELL_ASSETS = ['/', '/index.html', '/logo.svg', '/manifest.webmanifest'];
 
 self.addEventListener('install', (event) => {

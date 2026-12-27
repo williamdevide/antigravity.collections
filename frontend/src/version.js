@@ -1,6 +1,14 @@
 /**
  * Versão e Nome do Sistema
  * Gerenciado automaticamente pelo Agente Orquestrador sob o padrão SemVer (MAJOR.MINOR.PATCH)
+ * v2.3.0: Cadastro Inteligente ISBN/ISSN (branch feat/v2.3.0-smart-isbn-oneshot):
+ *          Cascata inteligente de Herói/Grupo Principal (23 novos universos literários/graphic
+ *          novels como Terra-Média, Will Eisner, Sin City, Watchmen, Maus -> Autor principal
+ *          formatado -> Título curto da obra); 19 novas editoras BR; detecção automática de One-Shot
+ *          para ISBN-10/13 sem número de volume + toggle "Volume Único / Coleção Encerrada"
+ *          (isCompleted: true, completedUntil: 1, #01 Tenho) no cadastro individual e no Scanner
+ *          em Lote (BatchIsbnModal); busca automática imediata de capa via /api/scrape-cover +
+ *          Open Library (HEAD por ISBN + search.json por título/autor) quando o ISBN volta sem capa.
  * v2.2.1: Hotfix Motor Panini Brasil (branch fix/v2.2.1-panini-cloudimage):
  *          Extração oficial das capas em alta resolução via custom_attributesV2
  *          (cloudimage_base_image_full / cloud_image -> CloudFront d14d9vp3wdof84.cloudfront.net),
@@ -161,4 +169,4 @@
  *         fallback progressivo para edições mais antigas ao rejeitar uma capa.
  */
 export const APP_NAME = 'HQ Collections';
-export const APP_VERSION = '2.2.1';
+export const APP_VERSION = '2.3.0';

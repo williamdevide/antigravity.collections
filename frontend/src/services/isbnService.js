@@ -7,7 +7,16 @@
  * - Corrige extração de ano da Open Library ("May 15, 2022" -> "2022", nunca "1520")
  */
 
-import { inferBrazilPublisher, inferComicType, inferMainHero, inferPublisher } from '../utils/comicTaxonomy.js';
+import {
+  inferBrazilPublisher,
+  inferComicType,
+  inferMainHero,
+  inferPublisher,
+  formatPrimaryAuthor,
+  extractShortFallbackTitle,
+  isOneShotType,
+  normalizeText
+} from '../utils/comicTaxonomy.js';
 import { getAuthHeaders } from '../firebase.js';
 
 export function cleanISBN(raw) {
@@ -148,6 +157,104 @@ async function fetchJsonWithTimeout(url, options = {}, timeoutMs = 6000) {
   }
 }
 
+function normalizeStringList(...sources) {
+  const out = [];
+  const seen = new Set();
+  for (const src of sources) {
+    if (!src) continue;
+    const arr = Array.isArray(src) ? src : [src];
+    for (const item of arr) {
+      const str = typeof item === 'object' && item !== null ? String(item.name || item.title || '') : String(item || '');
+      const clean = str.replace(/\s+/g, ' ').trim();
+      if (!clean) continue;
+      const key = normalizeText(clean);
+      if (key && !seen.has(key)) {
+        seen.add(key);
+        out.push(clean);
+      }
+    }
+  }
+  return out;
+}
+
+const COVER_STOP_WORDS = new Set([
+  'o', 'a', 'os', 'as', 'e', 'de', 'da', 'do', 'das', 'dos', 'em', 'no', 'na', 'para', 'com',
+  'the', 'of', 'and', 'in', 'quadrinhos', 'graphic', 'novel', 'edicao', 'volume', 'unico', 'capa', 'dura'
+]);
+
+function getSignificantWords(text = '') {
+  return normalizeText(text)
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length >= 3 && !COVER_STOP_WORDS.has(w));
+}
+
+async function searchOpenLibraryCoverFallback(fullTitle, primaryAuthor, shortTitle, timeoutMs = 4800) {
+  const queries = [];
+  const seenQueries = new Set();
+  const addQuery = (q) => {
+    const clean = String(q || '').replace(/\s+/g, ' ').trim();
+    const key = normalizeText(clean);
+    if (clean && key && !seenQueries.has(key)) {
+      seenQueries.add(key);
+      queries.push(clean);
+    }
+  };
+
+  addQuery(primaryAuthor ? `${fullTitle} ${primaryAuthor}` : fullTitle);
+  if (shortTitle && normalizeText(shortTitle) !== normalizeText(fullTitle)) {
+    addQuery(primaryAuthor ? `${shortTitle} ${primaryAuthor}` : shortTitle);
+  }
+
+  const targetNorm = normalizeText(shortTitle || fullTitle);
+  const targetWords = getSignificantWords(shortTitle || fullTitle);
+  const authorWords = getSignificantWords(primaryAuthor);
+
+  const settled = await Promise.allSettled(
+    queries.map((q) =>
+      fetchJsonWithTimeout(`https://openlibrary.org/search.json?q=${encodeURIComponent(q)}&limit=5`, {}, timeoutMs)
+    )
+  );
+
+  let bestUrl = '';
+  let bestScore = -1;
+
+  for (const res of settled) {
+    if (res.status !== 'fulfilled' || !Array.isArray(res.value?.docs)) continue;
+    for (const doc of res.value.docs) {
+      if (!doc?.cover_i) continue;
+      const docTitleNorm = normalizeText(doc.title || '');
+      if (!docTitleNorm) continue;
+
+      let score = 0;
+      const exactTitleMatch = targetNorm && (docTitleNorm === targetNorm || docTitleNorm.includes(targetNorm));
+      const matchedWords = targetWords.filter((w) => docTitleNorm.includes(w));
+
+      if (!exactTitleMatch && matchedWords.length === 0) continue;
+
+      if (docTitleNorm === targetNorm) score += 100;
+      else if (exactTitleMatch) score += 60;
+      score += matchedWords.length * 20;
+
+      if (authorWords.length > 0 && Array.isArray(doc.author_name)) {
+        const docAuthorsNorm = normalizeText(doc.author_name.join(' '));
+        if (authorWords.some((w) => docAuthorsNorm.includes(w))) {
+          score += 50;
+        }
+      }
+
+      if (score > bestScore) {
+        const coverId = String(doc?.cover_i ?? '').trim();
+        if (/^\d+$/.test(coverId)) {
+          bestScore = score;
+          bestUrl = `https://covers.openlibrary.org/b/id/${coverId}-L.jpg`;
+        }
+      }
+    }
+  }
+
+  return bestUrl;
+}
+
 /**
  * Busca completa e paralela de metadados por código de barras (ISBN-10, ISBN-13 ou ISSN-977).
  */
@@ -234,11 +341,72 @@ export async function searchComicByISBN(rawCode) {
     };
   }
 
-  const { baseTitle, issueNumber } = extractIssueNumber(title);
+  const authors = normalizeStringList(
+    apiData?.fields?.authors,
+    brData?.authors,
+    olBook?.authors?.map((a) => a?.name || a)
+  );
+  const rawPageCount = Number(
+    apiData?.fields?.pageCount || brData?.page_count || olBook?.number_of_pages || 0
+  );
+  const pageCount = Number.isFinite(rawPageCount) && rawPageCount > 0 ? Math.round(rawPageCount) : null;
+  const subjects = normalizeStringList(brData?.subjects, olBook?.subjects);
+
+  const { baseTitle, issueNumber, hasExplicitIssue } = extractIssueNumber(title);
   const brazilPublisher = inferBrazilPublisher(rawBrazilPub);
   const publisher = inferPublisher(brazilPublisher || rawBrazilPub, title, synopsis);
-  const mainHero = inferMainHero(`${title} ${synopsis}`);
-  const type = inferComicType(title, publisher);
+
+  // Prioridade: HERO_PATTERNS > apiData.fields.mainHero (específico) > formatPrimaryAuthor > extractShortFallbackTitle
+  const heroContext = `${title} ${synopsis} ${authors.join(' ')} ${subjects.join(' ')}`;
+  const patternHero = inferMainHero(heroContext);
+  const apiHero = String(apiData?.fields?.mainHero || '').trim();
+  const normApiHero = normalizeText(apiHero);
+  const isApiHeroSpecific =
+    Boolean(apiHero) &&
+    normApiHero !== normalizeText(title) &&
+    normApiHero !== normalizeText(baseTitle);
+
+  const mainHero =
+    patternHero ||
+    (isApiHeroSpecific ? apiHero : '') ||
+    inferMainHero('', { authors, fallbackTitle: baseTitle || title });
+
+  const type = inferComicType(title, `${publisher} ${brazilPublisher}`, {
+    isIsbn: true,
+    isPeriodic: false,
+    hasExplicitIssue,
+    pageCount
+  });
+  const isCompleted = isOneShotType(type);
+  const completedUntil = isCompleted ? 1 : null;
+
+  if (!coverUrl || !coverUrl.startsWith('https://')) {
+    const primaryAuthor = formatPrimaryAuthor(authors);
+    const shortTitle = extractShortFallbackTitle(baseTitle || title);
+    const scrapeParams = new URLSearchParams({
+      title: baseTitle || title,
+      issue: String(issueNumber || 1),
+      publisher: publisher || '',
+      brazilPub: brazilPublisher || '',
+      hero: mainHero || '',
+      author: primaryAuthor || ''
+    });
+
+    const [scrapeRes, olFallbackRes] = await Promise.allSettled([
+      fetchJsonWithTimeout(`/api/scrape-cover?${scrapeParams.toString()}`, { headers: authHeaders }, 4800),
+      searchOpenLibraryCoverFallback(baseTitle || title, primaryAuthor, shortTitle, 4800)
+    ]);
+
+    const scrapeData = scrapeRes.status === 'fulfilled' ? scrapeRes.value : null;
+    const scrapeCover = scrapeData?.coverUrl || scrapeData?.candidates?.[0]?.coverUrl || '';
+    const olFallbackCover = olFallbackRes.status === 'fulfilled' ? olFallbackRes.value : '';
+
+    if (scrapeCover && String(scrapeCover).startsWith('https://')) {
+      coverUrl = scrapeCover;
+    } else if (olFallbackCover && String(olFallbackCover).startsWith('https://')) {
+      coverUrl = olFallbackCover;
+    }
+  }
 
   return {
     found: true,
@@ -247,13 +415,18 @@ export async function searchComicByISBN(rawCode) {
     title: baseTitle || title,
     fullTitle: title,
     issueNumber,
+    hasExplicitIssue,
     startYear,
     brazilPublisher,
     publisher,
     mainHero,
+    authors,
+    pageCount,
     synopsis: synopsis.slice(0, 4500),
     coverUrl: coverUrl && coverUrl.startsWith('https://') ? coverUrl : '',
     type,
+    isCompleted,
+    completedUntil,
     source: source || 'ISBN Lookup'
   };
 }

@@ -1,6 +1,6 @@
 {
   "name": "hq-collections-backend",
-  "version": "2.2.1",
+  "version": "2.3.0",
   "description": "Backend API local para delegação às funções serverless do HQ Collections",
   "main": "src/server.js",
   "type": "module",

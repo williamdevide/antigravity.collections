@@ -92,6 +92,8 @@ export default function BatchIsbnModal({
         mainHero: '',
         startYear: '',
         type: 'Mensal',
+        isCompleted: false,
+        completedUntil: null,
         synopsis: '',
         coverUrl: '',
         message: ''
@@ -108,6 +110,7 @@ export default function BatchIsbnModal({
           prev.map((item) => {
             if (item.id !== itemId) return item;
             if (res?.found) {
+              const isOneShotOrClosed = Boolean(res.isCompleted || res.type === 'One-Shot');
               return {
                 ...item,
                 status: 'found',
@@ -119,6 +122,8 @@ export default function BatchIsbnModal({
                 mainHero: res.mainHero || '',
                 startYear: res.startYear || '',
                 type: res.type || 'Mensal',
+                isCompleted: isOneShotOrClosed,
+                completedUntil: isOneShotOrClosed ? 1 : null,
                 synopsis: res.synopsis || '',
                 coverUrl: res.coverUrl || '',
                 message: res.source ? `Fonte: ${res.source}` : 'Encontrado'
@@ -269,10 +274,12 @@ export default function BatchIsbnModal({
         startYear: item.startYear || '',
         isbn: item.isbn || item.code,
         synopsis: item.synopsis || '',
+        isCompleted: Boolean(item.isCompleted),
+        completedUntil: item.completedUntil ?? null,
         startFrom: 1,
         ownedNumbers: [issueNum],
         issueStates: { [String(issueNum)]: 'owned' },
-        issueCovers: item.coverUrl ? { [String(issueNum)]: item.coverUrl } : {}
+        issueCovers: item.coverUrl ? { [issueNum]: item.coverUrl } : {}
       };
     });
     return computeSafeMergePlan(comics, mapped);
@@ -433,7 +440,15 @@ export default function BatchIsbnModal({
                 key={item.id}
                 className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3 space-y-2"
               >
-                <div className="flex items-start justify-between gap-2">
+                <div className="flex items-start justify-between gap-2.5">
+                  {item.coverUrl && (
+                    <img
+                      src={item.coverUrl}
+                      alt={item.title || `Capa ${item.code}`}
+                      referrerPolicy="no-referrer"
+                      className="w-11 h-16 object-cover rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] shrink-0 shadow-sm"
+                    />
+                  )}
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="font-mono text-[11px] text-[var(--text-muted)]">
@@ -449,6 +464,11 @@ export default function BatchIsbnModal({
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[var(--status-success)]/15 text-[var(--status-success)]">
                           <CheckCircle2 className="w-3 h-3" />
                           Encontrado
+                        </span>
+                      )}
+                      {item.isCompleted && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[var(--accent)]/15 text-[var(--accent)] border border-[var(--accent)]/30">
+                          One-Shot • Encerrada
                         </span>
                       )}
                       {item.status === 'not_found' && (

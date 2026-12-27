@@ -358,6 +358,10 @@ function normalizeImportedComic(raw, fallbackIndex, warnings) {
   const startFrom = parsePositiveInt(raw.startFrom, 1);
   const coverPrice = parsePriceValue(raw.coverPrice);
   const isCompleted = parseBooleanValue(raw.isCompleted);
+  const rawCompletedUntil = parseInt(stripFormulaGuard(raw.completedUntil), 10);
+  const completedUntil = (Number.isInteger(rawCompletedUntil) && rawCompletedUntil >= 1 && rawCompletedUntil <= MAX_ISSUE_NUMBER)
+    ? rawCompletedUntil
+    : null;
 
   const issueStates = sanitizeIssueStatesMap(raw.issueStates);
   const ownedSet = new Set(parseIssueList(raw.ownedNumbers));
@@ -383,6 +387,7 @@ function normalizeImportedComic(raw, fallbackIndex, warnings) {
     isbn,
     startFrom,
     isCompleted,
+    completedUntil,
     synopsis,
     coverPrice,
     ownedNumbers: Array.from(ownedSet).sort((a, b) => a - b),
@@ -680,6 +685,13 @@ export function computeSafeMergePlan(existingComics = [], importedComics = []) {
       ...Object.keys(clean.issueStates).map(n => parseInt(n, 10)).filter(n => !Number.isNaN(n))
     ]).size;
 
+    const isCompleted = Boolean(clean.isCompleted);
+    const normalizedType = String(clean.type || '').toLowerCase();
+    const isOneShotType = normalizedType === 'one-shot' || normalizedType === 'one shot';
+    const resolvedCompletedUntil = isCompleted
+      ? (clean.completedUntil || (isOneShotType ? 1 : (clean.ownedNumbers.length > 0 ? Math.max(...clean.ownedNumbers) : 1)))
+      : null;
+
     const newComic = {
       id: newId,
       name: clean.name,
@@ -696,8 +708,8 @@ export function computeSafeMergePlan(existingComics = [], importedComics = []) {
       issueTitles: {},
       manualCovers: {},
       position: nextPosition,
-      isCompleted: Boolean(clean.isCompleted),
-      completedUntil: null,
+      isCompleted,
+      completedUntil: resolvedCompletedUntil,
       highestOpenedChunk: 10,
       expandedChunks: [],
       startYear: clean.startYear || '',
