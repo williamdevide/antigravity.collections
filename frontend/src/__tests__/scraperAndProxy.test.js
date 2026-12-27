@@ -18,6 +18,9 @@ describe('segurança de proxy anti-SSRF e ranking do scraper v2.0.0', () => {
     expect(isAllowedProxyUrl('https://panini.com.br/media/catalog/product/a/w/awlvr001r_0.jpg')).toBe(true);
     expect(isAllowedProxyUrl('https://d14d9vp3wdof84.cloudfront.net/capa.webp')).toBe(true);
     expect(isAllowedProxyUrl('https://static.wikia.nocookie.net/marveldatabase/images/a.jpg')).toBe(true);
+    expect(isAllowedProxyUrl('https://archive.org/download/l_covers_0012/l_covers_0012_87.zip/0012872997-L.jpg')).toBe(true);
+    expect(isAllowedProxyUrl('https://ia600100.us.archive.org/view_archive.php?file=0012872997-L.jpg')).toBe(true);
+    expect(isAllowedProxyUrl('https://evil.archive.org/fake.jpg')).toBe(false);
     expect(isSafeHttpsUrl('https://exemplo.com/capa.jpg')).toBe(true);
     expect(isSafeHttpsUrl('javascript:alert(1)')).toBe(false);
   });

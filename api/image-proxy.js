@@ -12,10 +12,13 @@ export const ALLOWED_IMAGE_HOSTS = new Set([
   'd14d9vp3wdof84.cloudfront.net',
   'books.google.com',
   'covers.openlibrary.org',
+  'archive.org',
   'static.wikia.nocookie.net',
   'http2.mlstatic.com',
   'static.metron.cloud'
 ]);
+
+const OPEN_LIBRARY_ARCHIVE_HOST_RE = /^ia\d+\.us\.archive\.org$/;
 
 const ALLOWED_CONTENT_TYPES = new Set([
   'image/jpeg',
@@ -52,7 +55,7 @@ export function isAllowedProxyUrl(rawUrl) {
       return false;
     }
 
-    return ALLOWED_IMAGE_HOSTS.has(host);
+    return ALLOWED_IMAGE_HOSTS.has(host) || OPEN_LIBRARY_ARCHIVE_HOST_RE.test(host);
   } catch {
     return false;
   }
